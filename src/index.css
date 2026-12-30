@@ -1,0 +1,78 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --fcp-navy: #0f1f38;
+  --fcp-navy-hover: #162c4e;
+  --fcp-surface: #ffffff;
+  --fcp-bg: #f1f5f9;
+  --fcp-border: #cbd5e1;
+  --fcp-ink: #0f172a;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    background-color: var(--fcp-bg);
+    color: var(--fcp-ink);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+      sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-family: inherit;
+  }
+
+  /* Daylight-readable focus ring, zero heavy animations */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 3px solid #1d4ed8;
+    outline-offset: 2px;
+  }
+
+  /* Prevent iOS/Android auto-zoom and keep form controls glove-friendly */
+  input:not([type='checkbox']):not([type='radio']):not([type='file']),
+  select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  textarea {
+    font-size: 16px;
+  }
+}
+
+@layer components {
+  .fcp-card {
+    @apply rounded-xl border border-slate-300 bg-white shadow-sm;
+  }
+
+  .fcp-tap {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .fcp-safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  .fcp-safe-bottom {
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+  }
+}

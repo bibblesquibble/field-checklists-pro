@@ -1,0 +1,25 @@
+# Dependencies & build output
+node_modules/
+dist/
+coverage/
+
+# Native Capacitor & generated icon assets (regenerated deterministically in CI)
+android/
+assets/
+
+# Local private team/company seed (NEVER commit!)
+src/data/privateSeed.local.json
+
+# Signing keystores & Android build outputs
+*.jks
+*.keystore
+*.apk
+*.aab
+
+# Environment & OS files
+.env
+.env.*
+*.local
+*.log
+.DS_Store
+Thumbs.db

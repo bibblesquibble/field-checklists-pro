@@ -1,0 +1,11 @@
+{
+  "name": "Field Checklists Pro",
+  "short_name": "Checklists Pro",
+  "description": "Offline-first Field Job Briefing and Drone Pre-Flight Checklist tool with instant PDF export.",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0f1f38",
+  "theme_color": "#0f1f38",
+  "categories": ["productivity", "utilities"]
+}

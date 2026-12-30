@@ -1,0 +1,764 @@
+import React from 'react';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { render, cleanup } from '@testing-library/react';
+import {
+  canFinalizeBrief,
+  isBriefRedStopActive,
+  getBriefRedStopRows,
+  sanitizeCsvCell,
+  buildBriefFilename,
+  buildUasFilename,
+  type WeatherSnapshot,
+  type TemplateConfig,
+} from '../types/fieldChecklists';
+import { JobBriefingTab } from '../components/JobBriefingTab';
+import { UasPreflightTab } from '../components/UasPreflightTab';
+import {
+  PPE_ITEMS,
+  MITIGATION_TOOL_ITEMS,
+  ENVIRONMENTAL_ITEMS,
+  JOB_PRESETS,
+  DEFAULT_MAD_TABLE,
+  SUBSTATION_ENERGY_NOTE,
+  SUBSTATION_STAR_NOTE,
+  SUBSTATION_MAD_DEFAULT,
+  createDefaultJobBrief,
+  applyJobPreset,
+  applySiteContextModifier,
+  sanitizeBriefForDuplicate,
+} from '../data/jobBriefDefaults';
+import {
+  AIRCRAFT_OPTIONS,
+  PURPOSE_OPTIONS,
+  FLIGHT_MODE_OPTIONS,
+  DEFAULT_DRONE_FLEET,
+  createDefaultUasRows,
+  createDefaultUasPreflight,
+  applyDroneModelDefaults,
+  sanitizeUasForDuplicate,
+  evaluateWeatherGoNoGo,
+} from '../data/uasDefaults';
+import { classifyFaaAirspace } from '../services/airspaceService';
+import {
+  extractCoordsFromGoogleMapsUrl,
+  parseShareText,
+} from '../services/shareIntent';
+import {
+  buildJobBriefPdfDoc,
+  buildUasPreflightPdfDoc,
+  generateJobBriefPdf,
+  generateUasPreflightPdf,
+} from '../services/pdfGenerator';
+import {
+  DEFAULT_TEMPLATE_CONFIG,
+  checklistStore,
+  resetChecklistStoreForTests,
+} from '../store/useChecklistStore';
+
+function bytesToLatin1(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
+  beforeEach(() => {
+    cleanup();
+    resetChecklistStoreForTests();
+  });
+
+  describe('1. Independence Check (Job Brief vs Drone Pre-Flight)', () => {
+    it('mutating or finalizing Job Brief does not mutate Drone Pre-Flight and vice versa (including live store)', () => {
+      const initialUas = JSON.stringify(checklistStore.getState().uas);
+      checklistStore.updateBrief((prev) => ({
+        ...prev,
+        workOrderNo: 'WO-9001',
+        finalized: true,
+        finalizedAt: '2026-06-15T10:00:00',
+        riskRows: prev.riskRows.map((r, i) => (i === 0 ? { ...r, after: 'HIGH' } : r)),
+      }));
+      checklistStore.saveCurrentBrief();
+      expect(JSON.stringify(checklistStore.getState().uas)).toBe(initialUas);
+
+      const briefAfterSave = JSON.stringify(checklistStore.getState().brief);
+      checklistStore.updateUas((prev) => ({
+        ...prev,
+        projectNoDesc: 'PRJ-42 Drone Topo',
+        rows: prev.rows.map((r, i) => (i === 0 ? { ...r, status: 'PASS' } : r)),
+      }));
+      checklistStore.saveCurrentUas();
+      expect(JSON.stringify(checklistStore.getState().brief)).toBe(briefAfterSave);
+
+      // Resetting one tab never resets the other
+      checklistStore.resetBrief();
+      expect(checklistStore.getState().uas.projectNoDesc).toBe('PRJ-42 Drone Topo');
+      checklistStore.resetUas();
+      expect(checklistStore.getState().brief.workOrderNo).toBe('');
+    });
+
+    it('Drone Pre-Flight has no Job Brief Gate field or blocking requirement', () => {
+      const uas = createDefaultUasPreflight();
+      expect('jobBriefRequired' in (uas as unknown as Record<string, unknown>)).toBe(false);
+      expect('jobBriefGate' in (uas as unknown as Record<string, unknown>)).toBe(false);
+      expect(uas.rows.every((r) => !/job brief gate/i.test(r.item))).toBe(true);
+    });
+  });
+
+  describe('2. Job Brief Parity (PPE, Mitigation Tools, Environmental, ZOP/LOTO, Risk Matrix, Reviews)', () => {
+    it('defines exact 12 PPE items, 15 Mitigation Tools, and 8 Environmental items', () => {
+      expect(PPE_ITEMS).toHaveLength(12);
+      expect(PPE_ITEMS.map((i) => i.key)).toEqual([
+        'basePpe',
+        'baseFr',
+        'cal20',
+        'rubberGlovesAndSleeves',
+        'rubberGloves',
+        'fallProtection',
+        'highVisVest',
+        'faceShieldGoggles',
+        'hearingProtection',
+        'properFootwear',
+        'respiratoryProtection',
+        'properWorkGloves',
+      ]);
+
+      expect(MITIGATION_TOOL_ITEMS).toHaveLength(15);
+      expect(MITIGATION_TOOL_ITEMS.map((i) => i.key)).toEqual([
+        'testEquipment',
+        'o2GasMonitors',
+        'thermalImaging',
+        'lineOfFireAboveKit',
+        'blowerVentilator',
+        'liveLineTools',
+        'conesSignsBarricades',
+        'rubberGoods',
+        'rulesToDigByShoring',
+        'rigidBarriers',
+        'rescueDevicesWindlass',
+        'loadSecurement',
+        'reviewWorkProcedures',
+        'eventFreeToolbook',
+        'vehicleGround',
+      ]);
+
+      expect(ENVIRONMENTAL_ITEMS).toHaveLength(8);
+      expect(ENVIRONMENTAL_ITEMS.map((i) => i.key)).toEqual([
+        'leakingEquipment',
+        'spillKitTransformerBag',
+        'pcbsPresent',
+        'sf6Gas',
+        'mercury',
+        'waterwaysWetlands',
+        'properPumpingManhole',
+        'vehicleIdling',
+      ]);
+    });
+
+    it('includes all ZOP/LOTO fields, 5 Risk Matrix rows in order, Effective Insulation Peer Check, and PIC/Supervisor review blocks', () => {
+      const brief = createDefaultJobBrief();
+
+      // ZOP / LOTO defaults & fields
+      expect(brief.zop.masterNa).toBe(true);
+      expect(brief.zop.workersAlterationNa).toBe(true);
+      expect(brief.zop).toMatchObject({
+        clearanceReviewed: expect.any(String),
+        clearanceOrderNo: expect.any(String),
+        madRequirements: expect.any(String),
+        lineFeederCircuitNo: expect.any(String),
+        voltages: expect.any(String),
+        lockoutTagsNeeded: expect.any(String),
+        equipmentNo: expect.any(String),
+        lockoutTagsPlaced: expect.any(String),
+        zopEstablished: expect.any(String),
+        zopAccepted: expect.any(String),
+        testedDeenergized: expect.any(String),
+        equipmentGrounded: expect.any(String),
+        undispatchedGrounds: expect.any(String),
+        numGrounds: expect.any(String),
+        nonElectricalHazardsIsolated: expect.any(String),
+      });
+
+      // Exact 5 Risk Matrix rows (Row 3 = energySources, Row 4 = lineOfFire)
+      expect(brief.riskRows.map((r) => r.id)).toEqual([
+        'workArea',
+        'seasonal',
+        'energySources',
+        'lineOfFire',
+        'errorTraps',
+      ]);
+      expect(brief.riskRows.every((r) => r.after === 'LOW')).toBe(true);
+
+      // Effective Insulation Peer Check defaults
+      expect(brief.peerCheck).toMatchObject({
+        na: true,
+        primary: false,
+        secondary: false,
+        equipment: false,
+        equipmentType: '',
+        peerInitials: '',
+        date: '',
+      });
+
+      // PIC & Supervisor quality reviews
+      expect(brief.picReview).toMatchObject({
+        postJobBriefing: 'PENDING',
+        followUpRequired: 'PENDING',
+        comments: '',
+        initials: '',
+        date: '',
+      });
+      expect(brief.supervisorReview).toMatchObject({
+        postJobBriefing: 'PENDING',
+        followUpRequired: 'PENDING',
+        comments: '',
+        initials: '',
+        date: '',
+      });
+
+      // Default MAD lookup table includes Unqualified / Survey Default
+      expect(
+        DEFAULT_MAD_TABLE.some((row) =>
+          row.madText.includes('10 ft 0 in (Unqualified / Survey Default)')
+        )
+      ).toBe(true);
+    });
+
+    it('renders Effective Insulation Peer Check STRICTLY between Row 3 (energySources) and Row 4 (lineOfFire) in DOM', () => {
+      const { container } = render(React.createElement(JobBriefingTab));
+      const nodes = Array.from(
+        container.querySelectorAll('[data-risk-row], [data-testid="effective-insulation-peer-check"]')
+      );
+      const order = nodes.map(
+        (el) => el.getAttribute('data-risk-row') || el.getAttribute('data-testid')
+      );
+      expect(order).toEqual([
+        'workArea',
+        'seasonal',
+        'energySources',
+        'effective-insulation-peer-check',
+        'lineOfFire',
+        'errorTraps',
+      ]);
+    });
+  });
+
+  describe('3. 4 Job Presets + Site / Substation Modifier', () => {
+    it('contains strictly the 4 real presets + custom, with NO Railroad preset', () => {
+      const keys = Object.keys(JOB_PRESETS);
+      expect(keys.sort()).toEqual(
+        ['boreRouteStaking', 'boundaryStaking', 'custom', 'topo', 'utilityStaking'].sort()
+      );
+      const labels = Object.values(JOB_PRESETS).map((p) => p.label);
+      expect(labels).toContain('Boundary & Staking');
+      expect(labels).toContain('Bore Route Staking');
+      expect(labels).toContain('Utility Staking');
+      expect(labels).toContain('Topo');
+      expect(labels.some((l) => /railroad/i.test(l))).toBe(false);
+    });
+
+    it('layers activeSubstation cleanly onto topo without erasing custom notes, and reverts cleanly to standard', () => {
+      let brief = createDefaultJobBrief();
+      brief = applyJobPreset(brief, 'topo');
+      const customEnergyNote = 'Watch buried conduit near east gate';
+      const customStarNote = 'Check radio battery before entering';
+
+      brief = {
+        ...brief,
+        starDetails: `${brief.starDetails}\n${customStarNote}`,
+        riskRows: brief.riskRows.map((row) =>
+          row.id === 'energySources' ? { ...row, mitigationNotes: customEnergyNote } : row
+        ),
+      };
+
+      // Toggle Site / Substation -> activeSubstation
+      const subBrief = applySiteContextModifier(brief, 'activeSubstation');
+      expect(subBrief.siteContext).toBe('activeSubstation');
+      expect(subBrief.ppe.baseFr).toBe(true);
+      expect(subBrief.ppe.properWorkGloves).toBe(true);
+      expect(subBrief.zop.madRequirements).toBe(SUBSTATION_MAD_DEFAULT);
+      expect(subBrief.zop.madRequirements).toBe('10 ft 0 in (Unqualified / Survey Default)');
+
+      const subEnergyRow = subBrief.riskRows.find((r) => r.id === 'energySources')!;
+      expect(subEnergyRow.after).toBe('MED');
+      expect(subEnergyRow.mitigationNotes).toContain(SUBSTATION_ENERGY_NOTE);
+      expect(subEnergyRow.mitigationNotes).toContain(customEnergyNote);
+      expect(subBrief.starDetails).toContain(SUBSTATION_STAR_NOTE);
+      expect(subBrief.starDetails).toContain(customStarNote);
+      expect(subBrief.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
+
+      // Re-applying activeSubstation must not duplicate notes
+      const subBriefAgain = applySiteContextModifier(subBrief, 'activeSubstation');
+      const energyRowAgain = subBriefAgain.riskRows.find((r) => r.id === 'energySources')!;
+      expect(energyRowAgain.mitigationNotes.split(SUBSTATION_ENERGY_NOTE).length - 1).toBe(1);
+      expect(subBriefAgain.starDetails.split(SUBSTATION_STAR_NOTE).length - 1).toBe(1);
+
+      // Toggle back to standard -> removes ONLY auto-added substation text/flags, preserves custom notes
+      const reverted = applySiteContextModifier(subBriefAgain, 'standard');
+      expect(reverted.siteContext).toBe('standard');
+      expect(reverted.ppe.baseFr).toBe(false);
+      expect(reverted.ppe.properWorkGloves).toBe(false);
+      expect(reverted.zop.madRequirements).toBe('');
+
+      const revEnergyRow = reverted.riskRows.find((r) => r.id === 'energySources')!;
+      expect(revEnergyRow.after).toBe('LOW');
+      expect(revEnergyRow.mitigationNotes).not.toContain(SUBSTATION_ENERGY_NOTE);
+      expect(revEnergyRow.mitigationNotes).toContain(customEnergyNote);
+      expect(reverted.starDetails).not.toContain(SUBSTATION_STAR_NOTE);
+      expect(reverted.starDetails).toContain(customStarNote);
+      expect(reverted.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
+    });
+  });
+
+  describe('4. Drone Pre-Flight Parity (Exact 24 Rows, Fleet Defaults, §107.51(d))', () => {
+    it('defines exact 18 Pre-Start (1a, 1b, 2..17) + 6 Motor Start (1..6) = 24 rows with no Post-Flight/Battery Cycle section', () => {
+      const rows = createDefaultUasRows();
+      expect(rows).toHaveLength(24);
+
+      const preStart = rows.filter((r) => r.section === 'preStart');
+      const motorStart = rows.filter((r) => r.section === 'motorStart');
+      expect(preStart).toHaveLength(18);
+      expect(motorStart).toHaveLength(6);
+
+      expect(preStart.map((r) => r.no)).toEqual([
+        '1a',
+        '1b',
+        '2',
+        '3',
+        '4',
+        '5',
+        '6',
+        '7',
+        '8',
+        '9',
+        '10',
+        '11',
+        '12',
+        '13',
+        '14',
+        '15',
+        '16',
+        '17',
+      ]);
+      expect(motorStart.map((r) => r.no)).toEqual(['1', '2', '3', '4', '5', '6']);
+
+      // Confirm NO invented Post-Flight / Battery Cycle section
+      expect(rows.some((r) => /post-?flight|battery cycle/i.test(r.item))).toBe(false);
+
+      // Confirm 14 CFR §107.51(d) below clouds wording in Item 2
+      const row2 = preStart.find((r) => r.no === '2')!;
+      expect(row2.acceptableCondition).toMatch(/500 ft below clouds/i);
+      expect(row2.acceptableCondition).toMatch(/107\.51\(d\)/);
+
+      // Confirm 25 ft rotary radius wording in Item 16
+      const row16 = preStart.find((r) => r.no === '16')!;
+      expect(row16.acceptableCondition).toMatch(/25 ft/i);
+    });
+
+    it('defines exact Aircraft, Purpose, Flight Mode options and per-drone smart defaults', () => {
+      expect(AIRCRAFT_OPTIONS).toEqual([
+        'DJI M300 RTK',
+        'Parrot Anafi UKR',
+        'DJI Phantom',
+        'Other',
+      ]);
+      expect(PURPOSE_OPTIONS).toEqual([
+        'Construction',
+        'Marketing',
+        'Topo/Photogrammetry',
+        'Topo/LiDAR',
+        'Other',
+      ]);
+      expect(FLIGHT_MODE_OPTIONS).toEqual([
+        'DJI Pilot',
+        'DJI Go',
+        'eMotion',
+        'Litchi',
+        'FreeFlight',
+        'Other',
+      ]);
+
+      const base = createDefaultUasPreflight();
+      const anafi = applyDroneModelDefaults(base, 'Parrot Anafi UKR', DEFAULT_DRONE_FLEET);
+      expect(anafi.flightMode).toBe('FreeFlight');
+      expect(anafi.remoteIdMode).toBe('BUILT_IN');
+      expect(anafi.airframeType).toBe('ROTARY');
+
+      const phantom = applyDroneModelDefaults(anafi, 'DJI Phantom', DEFAULT_DRONE_FLEET);
+      expect(phantom.flightMode).toBe('DJI Go');
+      expect(phantom.remoteIdMode).toBe('EXTERNAL_BEACON');
+      expect(phantom.airframeType).toBe('ROTARY');
+
+      const m300 = applyDroneModelDefaults(phantom, 'DJI M300 RTK', DEFAULT_DRONE_FLEET);
+      expect(m300.flightMode).toBe('DJI Pilot');
+      expect(m300.remoteIdMode).toBe('BUILT_IN');
+      expect(m300.airframeType).toBe('ROTARY');
+      expect(m300.rthAltitudeFt).toBe('250');
+    });
+
+    it('renders all 24 checklist rows in UasPreflightTab with zero Job Brief Gate or Post-Flight section', () => {
+      const { container } = render(React.createElement(UasPreflightTab));
+      const rowNodes = Array.from(container.querySelectorAll('[data-row-id]'));
+      expect(rowNodes).toHaveLength(24);
+      expect(container.textContent || '').not.toMatch(/job brief gate|post-flight|battery cycle/i);
+    });
+  });
+
+  describe('5. FAA Airspace & Weather Logic', () => {
+    it('separates 0-400 ft AGL surface from overlying shelves and ignores MODE C', () => {
+      const classFeats = [
+        {
+          attributes: {
+            CLASS: 'B',
+            NAME: 'METRO CLASS B SHELF',
+            LOCAL_TYPE: 'CLASS_B',
+            LOWER_VAL: 3000,
+            LOWER_CODE: 'MSL',
+            UPPER_VAL: 10000,
+          },
+        },
+        {
+          attributes: {
+            CLASS: 'B',
+            NAME: 'MODE C VEIL',
+            LOCAL_TYPE: 'MODE C',
+            LOWER_VAL: 0,
+            LOWER_CODE: 'SFC',
+            UPPER_VAL: 10000,
+          },
+        },
+      ];
+
+      const snap = classifyFaaAirspace(classFeats, [], [], [], [], 41.88, -87.63, 200);
+      expect(snap.surfaceClass).toBe('Class G');
+      expect(snap.verdict).toBe('GREEN');
+      expect(snap.laancRequired).toBe(false);
+      expect(snap.overlyingShelves).toHaveLength(1);
+      expect(snap.overlyingShelves[0].cls).toBe('B');
+      expect(snap.overlyingShelves[0].isSurface0To400).toBe(false);
+    });
+
+    it('returns RED when plannedAglFt exceeds laancCeilingFt', () => {
+      const classFeats = [
+        {
+          attributes: {
+            CLASS: 'D',
+            NAME: 'LOCAL TOWER CLASS D',
+            LOCAL_TYPE: 'CLASS_D',
+            LOWER_VAL: 0,
+            LOWER_CODE: 'SFC',
+            UPPER_VAL: 2500,
+          },
+        },
+      ];
+      const laancFeats = [
+        {
+          attributes: {
+            CEILING: 100,
+            APT1_ICAO: 'KDPA',
+            APT1_NAME: 'DUPAGE AIRPORT',
+            APT1_LAANC: 1,
+          },
+        },
+      ];
+
+      const snapOk = classifyFaaAirspace(classFeats, laancFeats, [], [], [], 41.91, -88.25, 100);
+      expect(snapOk.surfaceClass).toBe('Class D');
+      expect(snapOk.laancRequired).toBe(true);
+      expect(snapOk.laancCeilingFt).toBe(100);
+      expect(snapOk.verdict).toBe('AMBER');
+
+      const snapExceeded = classifyFaaAirspace(
+        classFeats,
+        laancFeats,
+        [],
+        [],
+        [],
+        41.91,
+        -88.25,
+        200
+      );
+      expect(snapExceeded.verdict).toBe('RED');
+    });
+
+    it('flags 14 CFR §107.29 twilight/night strobe alert and weather NOGO conditions', () => {
+      const baseWeather: WeatherSnapshot = {
+        fetchedAtIso: '2026-06-15T19:00:00Z',
+        targetDate: '2026-06-15',
+        tempF: 72,
+        skyCondition: 'Clear',
+        weatherCode: 0,
+        precipProbPct: 5,
+        precipRateInHr: 0,
+        windSpeedMph: 8,
+        windGustMph: 12,
+        wind3HrForecastMph: 10,
+        visibilityMi: 10,
+        cloudCoverPct: 10,
+        sunriseLocal: '05:15',
+        sunsetLocal: '20:25',
+        civilTwilightEndLocal: '20:53',
+        source: 'open-meteo',
+      };
+
+      const daytime = evaluateWeatherGoNoGo(baseWeather, new Date(2026, 5, 15, 13, 0, 0));
+      expect(daytime.status).toBe('GO');
+      expect(daytime.twilightAlert).toBe(false);
+
+      const twilight = evaluateWeatherGoNoGo(baseWeather, new Date(2026, 5, 15, 20, 40, 0));
+      expect(twilight.twilightAlert).toBe(true);
+      expect(twilight.reasons.some((r) => /107\.29|strobe|twilight|night/i.test(r))).toBe(true);
+
+      const lowVis = evaluateWeatherGoNoGo(
+        { ...baseWeather, visibilityMi: 2.0 },
+        new Date(2026, 5, 15, 13, 0, 0)
+      );
+      expect(lowVis.status).toBe('NOGO');
+    });
+  });
+
+  describe('6. RED STOP Gate', () => {
+    it('blocks canFinalizeBrief when ANY row has after === HIGH until lowered or supervisor call logged', () => {
+      const brief = createDefaultJobBrief();
+      expect(isBriefRedStopActive(brief)).toBe(false);
+      expect(canFinalizeBrief(brief)).toBe(true);
+
+      const highBrief = {
+        ...brief,
+        riskRows: brief.riskRows.map((r) =>
+          r.id === 'lineOfFire' ? { ...r, after: 'HIGH' as const } : r
+        ),
+      };
+      expect(isBriefRedStopActive(highBrief)).toBe(true);
+      expect(getBriefRedStopRows(highBrief).map((r) => r.id)).toEqual(['lineOfFire']);
+      expect(canFinalizeBrief(highBrief)).toBe(false);
+
+      // Unlock option 1: supervisor call logged
+      const loggedBrief = {
+        ...highBrief,
+        redStopSupervisorCallLogged: true,
+        redStopCallTimestamp: '2026-06-15 09:12 AM',
+      };
+      expect(canFinalizeBrief(loggedBrief)).toBe(true);
+
+      // Unlock option 2: lower after risk to MED
+      const loweredBrief = {
+        ...highBrief,
+        riskRows: highBrief.riskRows.map((r) =>
+          r.id === 'lineOfFire' ? { ...r, after: 'MED' as const } : r
+        ),
+      };
+      expect(isBriefRedStopActive(loweredBrief)).toBe(false);
+      expect(canFinalizeBrief(loweredBrief)).toBe(true);
+    });
+  });
+
+  describe('7. Safe Duplicate, Share Intent, Private Template, CSV Guard', () => {
+    it('Safe Duplicate clears ticks, signatures, reviews, and resets UAS checks', () => {
+      const brief = createDefaultJobBrief();
+      brief.date = '2026-01-01';
+      brief.workOrderNo = 'WO-1234';
+      brief.walkDownComplete = 'YES';
+      brief.erpVerified = 'YES';
+      brief.crewRows = [
+        {
+          id: 'c1',
+          name: 'Alex Field',
+          initials: 'AF',
+          firstBrief: true,
+          firstBriefAt: '08:00 AM',
+          secondBrief: true,
+          secondBriefAt: '12:30 PM',
+          jobLocations: 'Site A',
+        },
+      ];
+      brief.zop.testedDeenergized = 'YES';
+      brief.zop.equipmentGrounded = 'YES';
+      brief.picReview = {
+        postJobBriefing: 'YES',
+        followUpRequired: 'NA',
+        comments: 'All clear',
+        initials: 'AF',
+        date: '2026-01-01',
+      };
+      brief.supervisorReview = {
+        postJobBriefing: 'YES',
+        followUpRequired: 'NA',
+        comments: 'Reviewed',
+        initials: 'SV',
+        date: '2026-01-01',
+      };
+      brief.peerCheck = {
+        na: false,
+        primary: true,
+        secondary: false,
+        equipment: false,
+        equipmentType: 'Cover',
+        peerInitials: 'JD',
+        date: '2026-01-01',
+      };
+      brief.redStopSupervisorCallLogged = true;
+      brief.finalized = true;
+      brief.finalizedAt = '2026-01-01T15:00:00';
+
+      const dupBrief = sanitizeBriefForDuplicate(brief, '2026-06-15');
+      expect(dupBrief.date).toBe('2026-06-15');
+      expect(dupBrief.workOrderNo).toBe('WO-1234');
+      expect(dupBrief.walkDownComplete).toBe('PENDING');
+      expect(dupBrief.erpVerified).toBe('PENDING');
+      expect(dupBrief.crewRows[0].firstBrief).toBe(false);
+      expect(dupBrief.crewRows[0].firstBriefAt).toBeNull();
+      expect(dupBrief.crewRows[0].secondBrief).toBe(false);
+      expect(dupBrief.crewRows[0].secondBriefAt).toBeNull();
+      expect(dupBrief.zop.testedDeenergized).toBe('PENDING');
+      expect(dupBrief.zop.equipmentGrounded).toBe('PENDING');
+      expect(dupBrief.picReview.postJobBriefing).toBe('PENDING');
+      expect(dupBrief.picReview.initials).toBe('');
+      expect(dupBrief.supervisorReview.initials).toBe('');
+      expect(dupBrief.peerCheck.peerInitials).toBe('');
+      expect(dupBrief.redStopSupervisorCallLogged).toBe(false);
+      expect(dupBrief.finalized).toBe(false);
+      expect(dupBrief.finalizedAt).toBeNull();
+
+      const uas = createDefaultUasPreflight();
+      uas.projectNoDesc = 'PRJ-555';
+      uas.uasModel = 'Parrot Anafi UKR';
+      uas.rows = uas.rows.map((r) => ({ ...r, status: 'PASS' }));
+      const dupUas = sanitizeUasForDuplicate(uas, '2026-06-15', 'Site B — 09:00 AM');
+      expect(dupUas.date).toBe('2026-06-15');
+      expect(dupUas.locationTime).toBe('Site B — 09:00 AM');
+      expect(dupUas.projectNoDesc).toBe('PRJ-555');
+      expect(dupUas.uasModel).toBe('Parrot Anafi UKR');
+      expect(dupUas.rows.every((r) => r.status === 'PENDING')).toBe(true);
+    });
+
+    it('Share Intent prioritizes !3d<lat>!4d<lon> (last match) over @lat,lon viewport center', () => {
+      const mapsUrl =
+        'https://www.google.com/maps/place/Test+Site/@41.100000,-87.100000,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d41.881832!4d-87.623177!16s%2Fg%2F11c';
+      const coords = extractCoordsFromGoogleMapsUrl(mapsUrl);
+      expect(coords).not.toBeNull();
+      expect(coords!.lat).toBeCloseTo(41.881832, 5);
+      expect(coords!.lon).toBeCloseTo(-87.623177, 5);
+
+      const parsed = parseShareText(`Shared pin ${mapsUrl}`);
+      expect(parsed.source).toBe('google-maps');
+      expect(parsed.lat).toBeCloseTo(41.881832, 5);
+      expect(parsed.lon).toBeCloseTo(-87.623177, 5);
+    });
+
+    it('Private Team Template JSON import/export round-trips cleanly via store', () => {
+      checklistStore.updateTemplate({
+        companyName: 'Acme Field Survey LLC',
+        briefFormCode: 'FORM-TEST-100 REV 1',
+        briefDispatchPhone: '555-0100',
+      });
+      checklistStore.addSupervisor({ name: 'Sam Supervisor', phone: '555-0199', initials: 'SS' });
+
+      const exported = checklistStore.exportPrivateTemplateJson();
+      resetChecklistStoreForTests();
+      expect(checklistStore.getState().profile.template.companyName).toBe('Your Company');
+      expect(checklistStore.getState().profile.template.briefFormCode).toBe('');
+
+      const res = checklistStore.importPrivateTemplateJson(exported);
+      expect(res.ok).toBe(true);
+      expect(checklistStore.getState().profile.template.companyName).toBe('Acme Field Survey LLC');
+      expect(checklistStore.getState().profile.template.briefFormCode).toBe('FORM-TEST-100 REV 1');
+      expect(checklistStore.getState().profile.template.briefDispatchPhone).toBe('555-0100');
+      expect(checklistStore.getState().profile.supervisors).toHaveLength(1);
+    });
+
+    it('store CSV export uses sanitizeCsvCell on every cell', () => {
+      checklistStore.updateBrief((prev) => ({
+        ...prev,
+        workOrderNo: '=HYPERLINK("http://evil")',
+        jobLocation: '-87.6298',
+      }));
+      checklistStore.saveCurrentBrief();
+      const csv = checklistStore.exportHistoryCsv();
+      expect(csv).toContain('"\'=HYPERLINK(""http://evil"")"');
+      expect(csv).toContain('"-87.6298"');
+    });
+
+    it('sanitizeCsvCell neutralizes formula injection while preserving negative numbers', () => {
+      expect(sanitizeCsvCell('=CMD()')).toBe('"\'=CMD()"');
+      expect(sanitizeCsvCell('+1+2')).toBe('"\'+1+2"');
+      expect(sanitizeCsvCell('-SUM(A1:A2)')).toBe('"\'-SUM(A1:A2)"');
+      expect(sanitizeCsvCell('@HYPERLINK("x")')).toBe('"\'@HYPERLINK(""x"")"');
+      expect(sanitizeCsvCell('-87.6298')).toBe('"-87.6298"');
+      expect(sanitizeCsvCell('-42')).toBe('"-42"');
+      expect(sanitizeCsvCell('Normal text')).toBe('"Normal text"');
+    });
+
+    it('builds safe filenames for both PDF types', () => {
+      const brief = createDefaultJobBrief();
+      brief.taskNo = 'TSK 402/A';
+      brief.date = '2026-06-15';
+      expect(buildBriefFilename(brief)).toBe('JobBrief_TSK_402_A_2026-06-15.pdf');
+
+      const uas = createDefaultUasPreflight();
+      uas.projectNoDesc = 'North Corridor Topo';
+      uas.date = '2026-06-15';
+      expect(buildUasFilename(uas)).toBe('UAS_PreFlight_North_Corridor_Topo_2026-06-15.pdf');
+    });
+  });
+
+  describe('8. STRICT PDF Page Counts, Header, Notes Clamp & Blank Template Fields', () => {
+    it('generateJobBriefPdf produces %PDF- with STRICTLY 2 pages and omits blank optional fields', async () => {
+      const brief = createDefaultJobBrief();
+      brief.workOrderNo = 'WO-2026-101';
+      brief.jobLocation = '100 Main St, Survey Site';
+      const blankTemplate: TemplateConfig = {
+        ...DEFAULT_TEMPLATE_CONFIG,
+        briefFormCode: '',
+        briefDispatchPhone: '',
+        briefLegalFooter: '',
+      };
+
+      const doc = buildJobBriefPdfDoc(brief, blankTemplate);
+      expect(doc.getNumberOfPages()).toBe(2);
+
+      const res = await generateJobBriefPdf(brief, blankTemplate);
+      expect(res.pageCount).toBe(2);
+      const header = bytesToLatin1(res.bytes.slice(0, 5));
+      expect(header).toBe('%PDF-');
+
+      const rawText = bytesToLatin1(res.bytes);
+      expect(rawText).not.toMatch(/\\\\\\\\[a-zA-Z0-9_.-]+\\/);
+      expect(rawText).not.toContain('placeholder');
+    });
+
+    it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page even with 600-character notes', async () => {
+      const uas = createDefaultUasPreflight();
+      uas.pilotInCommand = 'Jordan Pilot';
+      uas.projectNoDesc = 'Corridor Topo Survey 2026';
+      uas.notes =
+        'Long field mission notes checking strict single-page truncation behavior: ' +
+        'Wind shifts expected near tree line after 11:00 AM, maintain visual line of sight ' +
+        'with VO stationed on south berm, keep minimum 50 ft lateral offset from utility poles, ' +
+        'verify battery temperatures remain above 60F before launch, confirm RTK fix status ' +
+        'prior to photogrammetry grid start, log landing reserve at 30 percent, inspect props ' +
+        'between flights, coordinate site access with superintendent on channel 2, and confirm ' +
+        'no low-flying agricultural aircraft operating in the vicinity of the survey boundary. ' +
+        'Verify spare controller battery and landing pad anchors prior to final motor start.';
+      expect(uas.notes.length).toBeGreaterThanOrEqual(600);
+
+      const blankTemplate: TemplateConfig = {
+        ...DEFAULT_TEMPLATE_CONFIG,
+        uasFormCode: '',
+        uasFooterNote: '',
+      };
+
+      const doc = buildUasPreflightPdfDoc(uas, blankTemplate);
+      expect(doc.getNumberOfPages()).toBe(1);
+
+      const res = await generateUasPreflightPdf(uas, blankTemplate);
+      expect(res.pageCount).toBe(1);
+      const header = bytesToLatin1(res.bytes.slice(0, 5));
+      expect(header).toBe('%PDF-');
+
+      const rawText = bytesToLatin1(res.bytes);
+      expect(rawText).not.toMatch(/\\\\\\\\[a-zA-Z0-9_.-]+\\/);
+    });
+  });
+});

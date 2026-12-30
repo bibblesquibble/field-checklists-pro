@@ -1,0 +1,163 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Test, Build & Package Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('**/package-lock.json', '**/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Cache Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('package.json', 'capacitor.config.ts') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Configure Gradle Google Maven Central Mirror
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat <<'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+          def applyMirror = { RepositoryHandler repos ->
+            repos.all { ArtifactRepository repo ->
+              if (repo instanceof MavenArtifactRepository) {
+                def urlStr = repo.url.toString()
+                if (urlStr.startsWith("https://repo.maven.apache.org/maven2") ||
+                    urlStr.startsWith("https://repo1.maven.org/maven2")) {
+                  repo.setUrl(mirrorUrl)
+                }
+              }
+            }
+            repos.maven { url = mirrorUrl }
+          }
+
+          gradle.settingsEvaluated { settings ->
+            applyMirror(settings.pluginManagement.repositories)
+            applyMirror(settings.dependencyResolutionManagement.repositories)
+          }
+
+          gradle.beforeProject { project ->
+            applyMirror(project.buildscript.repositories)
+            applyMirror(project.repositories)
+          }
+
+          gradle.afterProject { project ->
+            applyMirror(project.buildscript.repositories)
+            applyMirror(project.repositories)
+          }
+          EOF
+
+      - name: Install npm dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Run unit & integration tests
+        run: npx vitest run
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Generate full-bleed dark-navy app icons & splash
+        run: node scripts/generate-icons.mjs
+
+      - name: Add Android platform & apply deterministic native patches
+        run: |
+          npx cap add android
+          node scripts/patch-android.mjs
+          npx @capacitor/assets generate --android --iconBackgroundColor '#0f1f38' --splashBackgroundColor '#0f1f38'
+          npx cap sync android
+
+      - name: Build Android APK (Signed Release or Debug fallback)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+        run: |
+          mkdir -p release-artifacts
+          cd android
+          chmod +x gradlew
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "Signing Release APK using repository secrets..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            trap 'rm -f app/release-keystore.jks' EXIT
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            cp app/build/outputs/apk/release/app-release.apk ../release-artifacts/FieldChecklistsPro-release.apk
+          else
+            echo "Signing secrets not configured; falling back to Debug APK..."
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../release-artifacts/FieldChecklistsPro-debug.apk
+          fi
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-artifacts
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload APK & checksums artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: field-checklists-pro-android-apk
+          path: |
+            release-artifacts/*.apk
+            release-artifacts/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publish GitHub Release on v* tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/*.apk
+            release-artifacts/SHA256SUMS.txt
