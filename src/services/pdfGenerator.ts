@@ -22,7 +22,7 @@ import {
   MITIGATION_TOOL_ITEMS,
   PPE_ITEMS,
 } from '../data/jobBriefDefaults';
-import { formatLocalTimestamp } from './locationWeather';
+import { formatLocalTimestamp, formatUsDate } from './locationWeather';
 
 // US Letter width in points (612 x 792 pt)
 const PAGE_W = 612;
@@ -90,7 +90,7 @@ function cleanPdfText(
     text = text.replace(/[\r\n]+/g, ' ');
   }
 
-  // Strip control characters and characters outside Latin-1 that break WinAnsi Helvetica
+  // Keep printable ASCII + Latin-1 (preserves middot 0xB7, degree 0xB0, section 0xA7)
   let out = '';
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
@@ -103,6 +103,19 @@ function cleanPdfText(
   return preserveNewlines
     ? out.replace(/[ \t]+/g, ' ').trim()
     : out.replace(/\s+/g, ' ').trim();
+}
+
+function formatPdfDate(raw: string | null | undefined): string {
+  return cleanPdfText(formatUsDate(raw), false);
+}
+
+function formatPdfTimestampText(raw: string | null | undefined): string {
+  const cleaned = cleanPdfText(raw, false);
+  if (!cleaned) return '';
+  return cleaned.replace(
+    /\b(\d{4})-(\d{2})-(\d{2})\b/g,
+    (_m, yyyy: string, mm: string, dd: string) => `${mm}/${dd}/${yyyy}`
+  );
 }
 
 function truncateSingleLine(
@@ -147,7 +160,6 @@ function clampWrappedLines(
     kept[maxLines - 1].replace(/\.+$/, '') + '...',
     maxWidth
   );
-  // Ensure ellipsis is definitely present on truncation
   if (!kept[maxLines - 1].endsWith('...')) {
     kept[maxLines - 1] = truncateSingleLine(doc, kept[maxLines - 1], maxWidth - 10) + '...';
     kept[maxLines - 1] = truncateSingleLine(doc, kept[maxLines - 1], maxWidth);
@@ -223,7 +235,6 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
     const marker = bytes[pos];
     pos += 1;
 
-    // Standalone markers without length
     if (
       marker === 0x00 ||
       marker === 0x01 ||
@@ -238,7 +249,6 @@ function parseJpegDimensions(bytes: Uint8Array): { width: number; height: number
     const segLen = (bytes[pos] << 8) | bytes[pos + 1];
     if (segLen < 2) break;
 
-    // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
     const isSof =
       (marker >= 0xc0 && marker <= 0xc3) ||
       (marker >= 0xc5 && marker <= 0xc7) ||
@@ -443,9 +453,10 @@ function drawYesNaInline(
 
   const naX = x + boxSize + 17;
   drawCheckbox(doc, naX, boxY, boxSize, value === 'NA', {
-    borderColor: dimmed ? COLORS.slateMuted : COLORS.slateDark,
+    borderColor: value === 'NA' ? COLORS.slateDark : dimmed ? COLORS.slateMuted : COLORS.slateDark,
+    checkColor: COLORS.navy,
   });
-  setText(doc, textColor, fontSize, 'normal');
+  setText(doc, value === 'NA' ? COLORS.slateDark : textColor, fontSize, value === 'NA' ? 'bold' : 'normal');
   doc.text('N/A', naX + boxSize + 2.5, baselineY);
 }
 
@@ -484,7 +495,7 @@ function drawUasStatusCell(
   const cy = cellY + cellH / 2;
 
   if (status === 'PASS') {
-    const size = Math.min(10, cellH - 4);
+    const size = Math.min(9.5, cellH - 3.5);
     drawCheckbox(doc, cx - size / 2, cy - size / 2, size, true, {
       fillColor: COLORS.greenFill,
       borderColor: COLORS.greenBorder,
@@ -495,33 +506,32 @@ function drawUasStatusCell(
 
   if (status === 'STOP') {
     const pillW = Math.min(26, cellW - 3);
-    const pillH = Math.min(12.5, cellH - 2.5);
+    const pillH = Math.min(11.5, cellH - 2);
     const px = cx - pillW / 2;
     const py = cy - pillH / 2;
     setFill(doc, COLORS.redFill);
     setStroke(doc, COLORS.crimson, 0.9);
     doc.rect(px, py, pillW, pillH, 'FD');
-    drawVectorX(doc, px + 1.5, py + (pillH - 5.5) / 2, 5.5, COLORS.crimson);
-    setText(doc, COLORS.crimson, 5.5, 'bold');
-    doc.text('STOP', px + 8.5, py + pillH * 0.72);
+    drawVectorX(doc, px + 1.5, py + (pillH - 5.2) / 2, 5.2, COLORS.crimson);
+    setText(doc, COLORS.crimson, 5.4, 'bold');
+    doc.text('STOP', px + 8.3, py + pillH * 0.73);
     return;
   }
 
   if (status === 'NA') {
     const pillW = Math.min(22, cellW - 4);
-    const pillH = Math.min(11.5, cellH - 3);
+    const pillH = Math.min(11, cellH - 2.5);
     const px = cx - pillW / 2;
     const py = cy - pillH / 2;
     setFill(doc, COLORS.bgHeader);
     setStroke(doc, COLORS.border, 0.6);
     doc.rect(px, py, pillW, pillH, 'FD');
-    setText(doc, COLORS.slateDark, 6, 'bold');
-    doc.text('N/A', cx, py + pillH * 0.72, { align: 'center' });
+    setText(doc, COLORS.slateDark, 5.8, 'bold');
+    doc.text('N/A', cx, py + pillH * 0.73, { align: 'center' });
     return;
   }
 
-  // PENDING: clean empty vector box
-  const size = Math.min(9.5, cellH - 4);
+  const size = Math.min(9, cellH - 3.5);
   drawCheckbox(doc, cx - size / 2, cy - size / 2, size, false);
 }
 
@@ -537,20 +547,27 @@ function drawLabeledField(
   h: number,
   label: string,
   value: string | null | undefined,
-  opts?: { drawBorder?: boolean; dimmed?: boolean }
+  opts?: { drawBorder?: boolean; dimmed?: boolean; valueFontSize?: number }
 ): void {
   if (opts?.drawBorder !== false) {
     setStroke(doc, COLORS.borderLight, 0.5);
     doc.rect(x, y, w, h, 'S');
   }
   const textY = y + h * 0.67;
-  setText(doc, opts?.dimmed ? COLORS.slateMid : COLORS.slateDark, 6.6, 'bold');
+  const cleanedVal = cleanPdfText(value, false);
+  const labelDim = Boolean(opts?.dimmed && !cleanedVal);
+  setText(doc, labelDim ? COLORS.slateMid : COLORS.slateDark, 6.6, 'bold');
   doc.text(label, x + 3.5, textY);
   const labelW = doc.getTextWidth(label) + 3;
   const valX = x + 3.5 + labelW;
   const availW = Math.max(4, w - (valX - x) - 3);
-  setText(doc, opts?.dimmed ? COLORS.slateMid : COLORS.black, 7.1, 'normal');
-  doc.text(truncateSingleLine(doc, value, availW), valX, textY);
+  setText(
+    doc,
+    cleanedVal ? COLORS.black : COLORS.slateMid,
+    opts?.valueFontSize ?? 7.0,
+    'normal'
+  );
+  doc.text(truncateSingleLine(doc, cleanedVal, availW), valX, textY);
 }
 
 function drawQualityReviewBox(
@@ -608,7 +625,7 @@ function drawQualityReviewBox(
   drawLabeledField(doc, x, bY, splitX - x, 20, 'Initials:', review.initials, {
     drawBorder: false,
   });
-  drawLabeledField(doc, splitX, bY, x + w - splitX, 20, 'Date:', review.date, {
+  drawLabeledField(doc, splitX, bY, x + w - splitX, 20, 'Date:', formatPdfDate(review.date), {
     drawBorder: false,
   });
 }
@@ -664,7 +681,7 @@ function drawRiskLevelStack(
         checkColor: border,
       });
     }
-    setText(doc, textCol, isSel ? 7.5 : 6.8, isSel ? 'bold' : 'normal');
+    setText(doc, textCol, isSel ? 7.4 : 6.7, isSel ? 'bold' : 'normal');
     doc.text(lvl, x + padX + (isSel ? pillW / 2 + 4 : pillW / 2), py + pillH * 0.67, {
       align: 'center',
     });
@@ -776,8 +793,8 @@ export function buildJobBriefPdfDoc(
   // 3. Top 2-Column Header & Legible Employee Initials Table (y=66..196, h=130)
   const topY = 66;
   const topH = 130;
-  const leftW = 288;
-  const rightW = USABLE_W - leftW; // 276
+  const leftW = 266;
+  const rightW = USABLE_W - leftW; // 298 pt (wider Job Locations column!)
   const rightX = MARGIN + leftW;
 
   setFill(doc, COLORS.white);
@@ -786,9 +803,9 @@ export function buildJobBriefPdfDoc(
   doc.line(rightX, topY, rightX, topY + topH);
 
   // Left side fields
-  drawLabeledField(doc, MARGIN, topY, 108, 18, 'Work Order #:', brief.workOrderNo);
-  drawLabeledField(doc, MARGIN + 108, topY, 88, 18, 'Task #:', brief.taskNo);
-  drawLabeledField(doc, MARGIN + 196, topY, 92, 18, 'Date:', brief.date);
+  drawLabeledField(doc, MARGIN, topY, 98, 18, 'Work Order #:', brief.workOrderNo);
+  drawLabeledField(doc, MARGIN + 98, topY, 78, 18, 'Task #:', brief.taskNo);
+  drawLabeledField(doc, MARGIN + 176, topY, 90, 18, 'Date:', formatPdfDate(brief.date));
 
   drawLabeledField(doc, MARGIN, topY + 18, leftW, 18, 'Job Location:', brief.jobLocation);
 
@@ -822,24 +839,24 @@ export function buildJobBriefPdfDoc(
     siteTag = cleanPdfText(brief.siteContextOther, false) || 'OTHER SITE';
   }
   if (siteTag) {
-    const tagText = truncateSingleLine(doc, siteTag, 130);
-    setText(doc, COLORS.amberText, 6.2, 'bold');
+    const tagText = truncateSingleLine(doc, siteTag, 122);
+    setText(doc, COLORS.amberText, 6.0, 'bold');
     const tagW = doc.getTextWidth(tagText) + 8;
     const tagX = MARGIN + leftW - tagW - 3;
     setFill(doc, COLORS.amberFill);
     setStroke(doc, COLORS.amberBorder, 0.6);
     doc.rect(tagX, descY + 2.2, tagW, 10.5, 'FD');
-    setText(doc, COLORS.amberText, 6.2, 'bold');
+    setText(doc, COLORS.amberText, 6.0, 'bold');
     doc.text(tagText, tagX + 4, descY + 9.5);
   }
 
-  setText(doc, COLORS.black, 7.1, 'normal');
+  setText(doc, COLORS.black, 7.0, 'normal');
   const descLines = clampWrappedLines(doc, brief.jobDescription, leftW - 8, 4, true);
   descLines.forEach((line, idx) => {
     doc.text(line, MARGIN + 3.5, descY + 21 + idx * 9.2);
   });
 
-  // Right side: Legible Employee Initials Table (6 clean rows)
+  // Right side: Legible Employee Initials Table (6 clean rows, unclipped Job Locations)
   setFill(doc, COLORS.slateDark);
   doc.rect(rightX, topY, rightW, 15, 'F');
   setText(doc, COLORS.white, 7.5, 'bold');
@@ -847,7 +864,7 @@ export function buildJobBriefPdfDoc(
     align: 'center',
   });
 
-  const colW = [96, 42, 42, 96]; // sum = 276
+  const colW = [86, 36, 36, 140]; // sum = 298 exact
   const colX = [
     rightX,
     rightX + colW[0],
@@ -866,7 +883,6 @@ export function buildJobBriefPdfDoc(
   doc.text('2nd Brief', colX[2] + colW[2] / 2, hdrY + 9, { align: 'center' });
   doc.text('Job Locations', colX[3] + 3, hdrY + 9);
 
-  // Column dividers
   for (let c = 1; c < colX.length; c += 1) {
     setStroke(doc, COLORS.borderLight, 0.5);
     doc.line(colX[c], hdrY, colX[c], topY + topH);
@@ -888,25 +904,38 @@ export function buildJobBriefPdfDoc(
       namePart && initPart
         ? `${namePart} (${initPart})`
         : namePart || initPart;
-    setText(doc, COLORS.black, 6.7, 'normal');
-    doc.text(truncateSingleLine(doc, displayCrew, colW[0] - 5), colX[0] + 3, ry + 11.2);
+    setText(doc, COLORS.black, 6.3, 'normal');
+    const nameLines = clampWrappedLines(doc, displayCrew, colW[0] - 5, 2, false);
+    const nameTop = nameLines.length > 1 ? ry + 7.2 : ry + 11.2;
+    nameLines.forEach((line, lIdx) => {
+      doc.text(line, colX[0] + 2.5, nameTop + lIdx * 7.0);
+    });
 
     // 1st Brief checkbox (+ optional short time)
-    drawCheckbox(doc, colX[1] + 4, ry + 5, 6.8, crew.firstBrief);
     if (crew.firstBriefAt) {
-      setText(doc, COLORS.slateMid, 5.5, 'normal');
-      doc.text(truncateSingleLine(doc, crew.firstBriefAt, 26), colX[1] + 13, ry + 10.6);
+      drawCheckbox(doc, colX[1] + 2.5, ry + 5, 6.4, crew.firstBrief);
+      setText(doc, COLORS.slateMid, 5.1, 'normal');
+      doc.text(truncateSingleLine(doc, crew.firstBriefAt, 24), colX[1] + 10.5, ry + 10.3);
+    } else {
+      drawCheckbox(doc, colX[1] + (colW[1] - 6.8) / 2, ry + 5, 6.8, crew.firstBrief);
     }
 
     // 2nd Brief checkbox (+ optional short time)
-    drawCheckbox(doc, colX[2] + 4, ry + 5, 6.8, crew.secondBrief);
     if (crew.secondBriefAt) {
-      setText(doc, COLORS.slateMid, 5.5, 'normal');
-      doc.text(truncateSingleLine(doc, crew.secondBriefAt, 26), colX[2] + 13, ry + 10.6);
+      drawCheckbox(doc, colX[2] + 2.5, ry + 5, 6.4, crew.secondBrief);
+      setText(doc, COLORS.slateMid, 5.1, 'normal');
+      doc.text(truncateSingleLine(doc, crew.secondBriefAt, 24), colX[2] + 10.5, ry + 10.3);
+    } else {
+      drawCheckbox(doc, colX[2] + (colW[2] - 6.8) / 2, ry + 5, 6.8, crew.secondBrief);
     }
 
-    setText(doc, COLORS.black, 6.5, 'normal');
-    doc.text(truncateSingleLine(doc, crew.jobLocations, colW[3] - 5), colX[3] + 3, ry + 11.2);
+    // Job Locations: wide 140 pt column wrapped up to 2 lines (never chops mid-word!)
+    setText(doc, COLORS.black, 6.2, 'normal');
+    const locLines = clampWrappedLines(doc, crew.jobLocations, colW[3] - 6, 2, false);
+    const locTop = locLines.length > 1 ? ry + 7.2 : ry + 11.2;
+    locLines.forEach((line, lIdx) => {
+      doc.text(line, colX[3] + 3, locTop + lIdx * 7.0);
+    });
   }
 
   // 4. Health / Walk-Down / ERP / Non-Electrical LOTO Boxed Block (y=200..268, h=68)
@@ -1035,11 +1064,14 @@ export function buildJobBriefPdfDoc(
     label: string,
     val: YesNa
   ): void => {
+    // Master N/A cascade: PENDING or NA sub-rows display checked N/A when masterNa === true
+    const effectiveVal: YesNa =
+      brief.zop.masterNa && (val === 'PENDING' || val === 'NA') ? 'NA' : val;
     setStroke(doc, COLORS.borderLight, 0.45);
     doc.rect(cx, cy, zHalfW, zRowH, 'S');
     setText(doc, zopDim ? COLORS.slateMid : COLORS.slateDark, 6.5, 'bold');
     doc.text(label, cx + 4, cy + 11.8);
-    drawYesNaInline(doc, cx + zHalfW - 76, cy + 11.8, val, 6.6, zopDim);
+    drawYesNaInline(doc, cx + zHalfW - 76, cy + 11.8, effectiveVal, 6.6, zopDim);
   };
 
   // Row 1
@@ -1164,7 +1196,7 @@ export function buildJobBriefPdfDoc(
     { dimmed: zopDim }
   );
 
-  // Workers Alteration Log (y=414..486, h=72)
+  // Workers Alteration Log (y=414..486, h=72) — NO duplicate "N/A" in body when header N/A is checked
   const altY = zGridY + zRowH * 7; // 414
   setFill(doc, COLORS.bgHeader);
   setStroke(doc, COLORS.border, 0.5);
@@ -1175,31 +1207,30 @@ export function buildJobBriefPdfDoc(
   setText(doc, COLORS.slateDark, 6.8, 'bold');
   doc.text('N/A', PAGE_W - MARGIN - 24, altY + 9.8);
 
-  const altEntries: string[] = [];
-  (brief.zop.workersAlterationRows || []).forEach((row) => {
-    const who = [cleanPdfText(row.name), cleanPdfText(row.initials)]
-      .filter(Boolean)
-      .join(' / ');
-    const line = `[${row.action}] ${who || 'Worker'}${row.timeLocal ? ' @ ' + cleanPdfText(row.timeLocal) : ''}${row.note ? ' - ' + cleanPdfText(row.note) : ''}`;
-    altEntries.push(line);
-  });
-  if (cleanPdfText(brief.zop.workersAlterationNotes, false)) {
-    altEntries.push(cleanPdfText(brief.zop.workersAlterationNotes, false));
+  if (!brief.zop.workersAlterationNa) {
+    const altEntries: string[] = [];
+    (brief.zop.workersAlterationRows || []).forEach((row) => {
+      const who = [cleanPdfText(row.name), cleanPdfText(row.initials)]
+        .filter(Boolean)
+        .join(' / ');
+      const line = `[${row.action}] ${who || 'Worker'}${row.timeLocal ? ' @ ' + cleanPdfText(row.timeLocal) : ''}${row.note ? ' - ' + cleanPdfText(row.note) : ''}`;
+      altEntries.push(line);
+    });
+    if (cleanPdfText(brief.zop.workersAlterationNotes, false)) {
+      altEntries.push(cleanPdfText(brief.zop.workersAlterationNotes, false));
+    }
+    const altContent = altEntries.join('  |  ');
+    if (altContent) {
+      setText(doc, COLORS.black, 6.9, 'normal');
+      const altLines = clampWrappedLines(doc, altContent, USABLE_W - 10, 4, false);
+      altLines.forEach((line, idx) => {
+        doc.text(line, MARGIN + 5, altY + 24 + idx * 10);
+      });
+    }
   }
 
-  const altContent =
-    altEntries.length > 0
-      ? altEntries.join('  |  ')
-      : brief.zop.workersAlterationNa
-        ? 'N/A'
-        : '';
-  setText(doc, brief.zop.workersAlterationNa && altEntries.length === 0 ? COLORS.slateMuted : COLORS.black, 6.9, 'normal');
-  const altLines = clampWrappedLines(doc, altContent, USABLE_W - 10, 4, false);
-  altLines.forEach((line, idx) => {
-    doc.text(line, MARGIN + 5, altY + 24 + idx * 10);
-  });
-
   // 6. Mid-Shift / STAR Points / Condition & Scope Change (y=490..616)
+  // Leave body completely empty when header N/A is checked (ZERO duplicate "N/A N/A"!)
   const drawDetailBand = (
     by: number,
     bh: number,
@@ -1229,12 +1260,16 @@ export function buildJobBriefPdfDoc(
     setText(doc, COLORS.slateDark, 6.8, 'bold');
     doc.text('N/A', PAGE_W - MARGIN - 24, by + 9.4);
 
-    const bodyText = cleanPdfText(details, false) || (isNa ? 'N/A' : '');
-    setText(doc, isNa && !cleanPdfText(details) ? COLORS.slateMuted : COLORS.black, 7.1, 'normal');
-    const bodyLines = clampWrappedLines(doc, bodyText, USABLE_W - 10, 2, false);
-    bodyLines.forEach((line, idx) => {
-      doc.text(line, MARGIN + 5, by + 23.5 + idx * 10);
-    });
+    if (!isNa) {
+      const bodyText = cleanPdfText(details, false);
+      if (bodyText) {
+        setText(doc, COLORS.black, 7.1, 'normal');
+        const bodyLines = clampWrappedLines(doc, bodyText, USABLE_W - 10, 2, false);
+        bodyLines.forEach((line, idx) => {
+          doc.text(line, MARGIN + 5, by + 23.5 + idx * 10);
+        });
+      }
+    }
   };
 
   drawDetailBand(490, 40, 'Mid-Shift Job Briefing', brief.midShiftNa, brief.midShiftDetails);
@@ -1274,13 +1309,13 @@ export function buildJobBriefPdfDoc(
   drawBriefPageFooter(doc, template, 1, localTimestamp);
 
   // =========================================================================
-  // PAGE 2 OF 2 (STRICTLY 2 PAGES TOTAL)
+  // PAGE 2 OF 2 (STRICTLY 2 PAGES TOTAL — RE-BUDGETED FOR >= 12 PT CLEARANCE)
   // =========================================================================
   doc.addPage('letter', 'portrait');
 
-  // 1. Top 3-Column Boxed Grid (y=20..242, h=222)
+  // 1. Compact Top 3-Column Boxed Grid (y=20..232, h=212 <= 242, zero clipping)
   const p2TopY = 20;
-  const p2TopH = 222;
+  const p2TopH = 212;
   const c1W = 186;
   const c2W = 194;
   const c3W = USABLE_W - c1W - c2W; // 184
@@ -1316,26 +1351,26 @@ export function buildJobBriefPdfDoc(
 
   // Col 1: PPE (12 exact checkboxes + Glove Class + Other)
   PPE_ITEMS.forEach((item, idx) => {
-    const iy = p2TopY + 21 + idx * 13.6;
-    drawCheckbox(doc, c1X + 5, iy, 7, Boolean(brief.ppe[item.key]));
-    setText(doc, COLORS.black, 6.7, 'normal');
-    doc.text(truncateSingleLine(doc, item.label, c1W - 19), c1X + 15, iy + 5.8);
+    const iy = p2TopY + 20 + idx * 12.8;
+    drawCheckbox(doc, c1X + 5, iy, 6.8, Boolean(brief.ppe[item.key]));
+    setText(doc, COLORS.black, 6.6, 'normal');
+    doc.text(truncateSingleLine(doc, item.label, c1W - 19), c1X + 14.5, iy + 5.6);
   });
-  setText(doc, COLORS.slateDark, 6.6, 'bold');
-  doc.text('Glove Class:', c1X + 5, p2TopY + 198);
-  setText(doc, COLORS.black, 6.8, 'normal');
+  setText(doc, COLORS.slateDark, 6.5, 'bold');
+  doc.text('Glove Class:', c1X + 5, p2TopY + 189);
+  setText(doc, COLORS.black, 6.7, 'normal');
   doc.text(
     truncateSingleLine(doc, brief.rubberGloveClass || '________', c1W - 55),
     c1X + 49,
-    p2TopY + 198
+    p2TopY + 189
   );
-  setText(doc, COLORS.slateDark, 6.6, 'bold');
-  doc.text('Other:', c1X + 5, p2TopY + 213);
-  setText(doc, COLORS.black, 6.8, 'normal');
+  setText(doc, COLORS.slateDark, 6.5, 'bold');
+  doc.text('Other:', c1X + 5, p2TopY + 203);
+  setText(doc, COLORS.black, 6.7, 'normal');
   doc.text(
     truncateSingleLine(doc, brief.ppeOther, c1W - 35),
     c1X + 29,
-    p2TopY + 213
+    p2TopY + 203
   );
 
   // Col 2: Mitigation Tools (15 exact checkboxes + Other + N/A)
@@ -1344,29 +1379,29 @@ export function buildJobBriefPdfDoc(
     !cleanPdfText(brief.mitigationToolsOther, false);
 
   MITIGATION_TOOL_ITEMS.forEach((item, idx) => {
-    const iy = p2TopY + 19 + idx * 11.4;
+    const iy = p2TopY + 18.5 + idx * 10.9;
     const label =
       item.key === 'conesSignsBarricades' && brief.conesLightsSuffix
         ? `${item.label} / LIGHTS`
         : item.label;
-    drawCheckbox(doc, c2X + 5, iy, 6.5, Boolean(brief.mitigationTools[item.key]));
-    setText(doc, COLORS.black, 6.5, 'normal');
-    doc.text(truncateSingleLine(doc, label, c2W - 18), c2X + 14.5, iy + 5.4);
+    drawCheckbox(doc, c2X + 5, iy, 6.2, Boolean(brief.mitigationTools[item.key]));
+    setText(doc, COLORS.black, 6.4, 'normal');
+    doc.text(truncateSingleLine(doc, label, c2W - 18), c2X + 14, iy + 5.2);
   });
-  setText(doc, COLORS.slateDark, 6.5, 'bold');
-  doc.text('Other:', c2X + 5, p2TopY + 201);
-  setText(doc, COLORS.black, 6.6, 'normal');
+  setText(doc, COLORS.slateDark, 6.4, 'bold');
+  doc.text('Other:', c2X + 5, p2TopY + 191);
+  setText(doc, COLORS.black, 6.5, 'normal');
   doc.text(
     truncateSingleLine(doc, brief.mitigationToolsOther, c2W - 35),
     c2X + 29,
-    p2TopY + 201
+    p2TopY + 191
   );
-  drawCheckbox(doc, c2X + 5, p2TopY + 207.5, 6.8, allToolsOff);
-  setText(doc, COLORS.slateDark, 6.6, 'bold');
-  doc.text('N/A (No mitigation tools required)', c2X + 14.5, p2TopY + 213.2);
+  drawCheckbox(doc, c2X + 5, p2TopY + 197.5, 6.5, allToolsOff);
+  setText(doc, COLORS.slateDark, 6.5, 'bold');
+  doc.text('N/A (No mitigation tools required)', c2X + 14, p2TopY + 203);
 
   // Col 3: Environmental (optional Dispatch/OCC + 8 exact checkboxes + Other)
-  let envStartY = p2TopY + 23;
+  let envStartY = p2TopY + 22;
   if (dispatchPhone) {
     setFill(doc, COLORS.bgHeader);
     doc.rect(c3X + 0.5, p2TopY + 15.5, c3W - 1, 13, 'F');
@@ -1376,28 +1411,30 @@ export function buildJobBriefPdfDoc(
       c3X + 4,
       p2TopY + 24.5
     );
-    envStartY = p2TopY + 34;
+    envStartY = p2TopY + 33;
   }
   const envDim = brief.environmentalMasterNa;
   ENVIRONMENTAL_ITEMS.forEach((item, idx) => {
-    const iy = envStartY + idx * 15.4;
-    drawCheckbox(doc, c3X + 5, iy, 7, Boolean(brief.environmental[item.key]), {
+    const iy = envStartY + idx * 14.6;
+    drawCheckbox(doc, c3X + 5, iy, 6.8, Boolean(brief.environmental[item.key]), {
       borderColor: envDim ? COLORS.slateMuted : COLORS.slateDark,
     });
-    setText(doc, envDim ? COLORS.slateMid : COLORS.black, 6.8, 'normal');
-    doc.text(truncateSingleLine(doc, item.label, c3W - 19), c3X + 15, iy + 5.8);
+    setText(doc, envDim ? COLORS.slateMid : COLORS.black, 6.7, 'normal');
+    doc.text(truncateSingleLine(doc, item.label, c3W - 19), c3X + 14.5, iy + 5.6);
   });
-  const envOtherY = envStartY + ENVIRONMENTAL_ITEMS.length * 15.4 + 8;
-  setText(doc, COLORS.slateDark, 6.6, 'bold');
+  const envOtherY = envStartY + ENVIRONMENTAL_ITEMS.length * 14.6 + 8;
+  setText(doc, COLORS.slateDark, 6.5, 'bold');
   doc.text('Other:', c3X + 5, envOtherY);
-  setText(doc, envDim ? COLORS.slateMid : COLORS.black, 6.7, 'normal');
+  setText(doc, envDim ? COLORS.slateMid : COLORS.black, 6.6, 'normal');
   const envOtherLines = clampWrappedLines(doc, brief.environmentalOther, c3W - 10, 2, false);
   envOtherLines.forEach((line, idx) => {
-    doc.text(line, c3X + 5, envOtherY + 10 + idx * 9);
+    if (envOtherY + 9.5 + idx * 8.8 <= p2TopY + p2TopH - 3) {
+      doc.text(line, c3X + 5, envOtherY + 9.5 + idx * 8.8);
+    }
   });
 
-  // 2. Bold Safety for Life Bar (y=246..263, h=17)
-  const sflY = 246;
+  // 2. Bold Safety for Life Bar (y=236..253, h=17)
+  const sflY = 236;
   setFill(doc, COLORS.bgBar);
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(MARGIN, sflY, USABLE_W, 17, 'FD');
@@ -1409,8 +1446,9 @@ export function buildJobBriefPdfDoc(
     sflY + 11.4
   );
 
-  // 3. 3-Column Risk Matrix + Strictly Interleaved Effective Insulation Peer Check (y=266..718)
-  const matY = 266;
+  // 3. 3-Column Risk Matrix + Strictly Interleaved Effective Insulation Peer Check (y=256..700)
+  // Row 5 ends at y=700 -> 16 pt (>= 12 pt) clearance above bottom red bar at y=716!
+  const matY = 256;
   const matHdrH = 18;
   const sideW = 88;
   const midW = USABLE_W - sideW * 2; // 388
@@ -1432,8 +1470,8 @@ export function buildJobBriefPdfDoc(
   doc.text('After Risk Mitigation', afterX + sideW / 2, matY + 11.5, { align: 'center' });
 
   const riskRows = resolveCanonicalRiskRows(brief.riskRows);
-  const riskRowH = 77;
-  const peerH = 49;
+  const riskRowH = 76;
+  const peerH = 46;
 
   const drawRiskRow = (row: RiskRowState, ry: number): void => {
     setFill(doc, COLORS.white);
@@ -1454,115 +1492,112 @@ export function buildJobBriefPdfDoc(
     const flagged = (row.selectedSubHazards || [])
       .map((h) => cleanPdfText(h, false))
       .filter(Boolean);
-    setText(doc, COLORS.slateDark, 6.6, 'bold');
-    doc.text('Sub-Hazards:', midX + 5, ry + 22.5);
-    setText(doc, flagged.length > 0 ? COLORS.black : COLORS.slateMuted, 6.6, 'normal');
-    const subLines = clampWrappedLines(
-      doc,
-      flagged.length > 0 ? flagged.join(', ') : 'None flagged',
-      midW - 55,
-      2,
-      false
-    );
-    subLines.forEach((line, idx) => {
-      doc.text(line, midX + 51, ry + 22.5 + idx * 8.4);
-    });
 
-    const mitStartY = ry + (subLines.length > 1 ? 40.5 : 34.5);
-    setText(doc, COLORS.slateDark, 6.6, 'bold');
-    doc.text('Mitigation:', midX + 5, mitStartY);
-    setText(doc, COLORS.black, 6.9, 'normal');
-    const maxMitLines = subLines.length > 1 ? 4 : 5;
-    const mitLines = clampWrappedLines(
-      doc,
-      row.mitigationNotes,
-      midW - 44,
-      maxMitLines,
-      true
-    );
-    mitLines.forEach((line, idx) => {
-      const ly = mitStartY + idx * 8.6;
-      if (ly <= ry + riskRowH - 3) {
-        doc.text(line, midX + 41, ly);
-      }
-    });
+    // Omit "Sub-Hazards: None flagged" completely whenever 0 sub-hazards are selected!
+    let mitStartY = ry + 23.5;
+    let maxMitLines = 5;
+    if (flagged.length > 0) {
+      setText(doc, COLORS.slateDark, 6.6, 'bold');
+      doc.text('Sub-Hazards:', midX + 5, ry + 22.5);
+      setText(doc, COLORS.black, 6.6, 'normal');
+      const subLines = clampWrappedLines(doc, flagged.join(', '), midW - 56, 2, false);
+      subLines.forEach((line, idx) => {
+        doc.text(line, midX + 51, ry + 22.5 + idx * 8.4);
+      });
+      mitStartY = ry + (subLines.length > 1 ? 40.5 : 34.0);
+      maxMitLines = subLines.length > 1 ? 4 : 5;
+    }
+
+    const mitText = cleanPdfText(row.mitigationNotes, true);
+    if (mitText) {
+      setText(doc, COLORS.slateDark, 6.6, 'bold');
+      doc.text('Mitigation:', midX + 5, mitStartY);
+      setText(doc, COLORS.black, 6.8, 'normal');
+      const mitLines = clampWrappedLines(doc, mitText, midW - 46, maxMitLines, true);
+      mitLines.forEach((line, idx) => {
+        const ly = mitStartY + idx * 8.4;
+        if (ly <= ry + riskRowH - 3.5) {
+          doc.text(line, midX + 41, ly);
+        }
+      });
+    }
 
     // After column
     drawRiskLevelStack(doc, afterX, ry, sideW, riskRowH, row.after);
   };
 
-  let curY = matY + matHdrH; // 284
+  let curY = matY + matHdrH; // 274
 
   // Rows 1..3: Work Area Protection, Seasonal Conditions, Energy Sources
   drawRiskRow(riskRows[0], curY);
-  curY += riskRowH; // 361
+  curY += riskRowH; // 350
   drawRiskRow(riskRows[1], curY);
-  curY += riskRowH; // 438
+  curY += riskRowH; // 426
   drawRiskRow(riskRows[2], curY);
-  curY += riskRowH; // 515
+  curY += riskRowH; // 502
 
-  // STRICTLY BETWEEN ROW 3 & ROW 4: Effective Insulation Peer Check (y=515..564, h=49)
+  // STRICTLY BETWEEN ROW 3 & ROW 4: Effective Insulation Peer Check (y=502..548, h=46)
   const pcY = curY;
   setFill(doc, COLORS.bgSubtle);
   setStroke(doc, COLORS.navy, 1.0);
   doc.rect(MARGIN, pcY, USABLE_W, peerH, 'FD');
 
   setFill(doc, COLORS.bgBar);
-  doc.rect(MARGIN + 0.5, pcY + 0.5, USABLE_W - 1, 14, 'F');
-  setText(doc, COLORS.navy, 7.6, 'bold');
-  doc.text('Effective Insulation Peer Check', MARGIN + 5, pcY + 10.2);
+  doc.rect(MARGIN + 0.5, pcY + 0.5, USABLE_W - 1, 13.5, 'F');
+  setText(doc, COLORS.navy, 7.5, 'bold');
+  doc.text('Effective Insulation Peer Check', MARGIN + 5, pcY + 9.8);
 
-  // Checkboxes row inside Peer Check (y = pcY + 26)
-  const pcRow1Y = pcY + 26.5;
+  // Checkboxes row inside Peer Check
+  const pcRow1Y = pcY + 25.0;
   let px = MARGIN + 8;
   const drawPeerCheckItem = (label: string, checked: boolean): void => {
-    drawCheckbox(doc, px, pcRow1Y - 6, 7.5, checked);
-    setText(doc, COLORS.black, 7.2, 'bold');
-    doc.text(label, px + 10, pcRow1Y);
-    px += 10 + doc.getTextWidth(label) + 14;
+    drawCheckbox(doc, px, pcRow1Y - 5.8, 7.2, checked);
+    setText(doc, COLORS.black, 7.1, 'bold');
+    doc.text(label, px + 9.8, pcRow1Y);
+    px += 9.8 + doc.getTextWidth(label) + 14;
   };
   drawPeerCheckItem('N/A', brief.peerCheck.na);
   drawPeerCheckItem('Primary', brief.peerCheck.primary);
   drawPeerCheckItem('Secondary', brief.peerCheck.secondary);
   drawPeerCheckItem('Equipment:', brief.peerCheck.equipment);
 
-  setText(doc, COLORS.black, 7.2, 'normal');
+  setText(doc, COLORS.black, 7.1, 'normal');
   const eqVal = cleanPdfText(brief.peerCheck.equipmentType, false) || '________________';
   doc.text(truncateSingleLine(doc, eqVal, PAGE_W - MARGIN - px - 6), px - 8, pcRow1Y);
 
-  // Bottom row of Peer Check: Peer Initials & Date
-  const pcRow2Y = pcY + 42;
+  // Bottom row of Peer Check: Peer Initials & Date (US MM/DD/YYYY)
+  const pcRow2Y = pcY + 40.0;
   setStroke(doc, COLORS.borderLight, 0.45);
-  doc.line(MARGIN, pcY + 32, PAGE_W - MARGIN, pcY + 32);
-  setText(doc, COLORS.slateDark, 7, 'bold');
+  doc.line(MARGIN, pcY + 30.5, PAGE_W - MARGIN, pcY + 30.5);
+  setText(doc, COLORS.slateDark, 6.9, 'bold');
   doc.text('Peer Initials:', MARGIN + 8, pcRow2Y);
-  setText(doc, COLORS.black, 7.2, 'normal');
+  setText(doc, COLORS.black, 7.1, 'normal');
   doc.text(
     truncateSingleLine(doc, brief.peerCheck.peerInitials || '______________', 180),
     MARGIN + 56,
     pcRow2Y
   );
-  setText(doc, COLORS.slateDark, 7, 'bold');
+  setText(doc, COLORS.slateDark, 6.9, 'bold');
   doc.text('Date:', MARGIN + 290, pcRow2Y);
-  setText(doc, COLORS.black, 7.2, 'normal');
+  setText(doc, COLORS.black, 7.1, 'normal');
   doc.text(
-    truncateSingleLine(doc, brief.peerCheck.date || '______________', 180),
+    truncateSingleLine(doc, formatPdfDate(brief.peerCheck.date) || '______________', 180),
     MARGIN + 314,
     pcRow2Y
   );
 
-  curY += peerH; // 564
+  curY += peerH; // 548
 
   // Rows 4..5: Line-Of-Fire, Error Traps
   drawRiskRow(riskRows[3], curY);
-  curY += riskRowH; // 641
+  curY += riskRowH; // 624
   drawRiskRow(riskRows[4], curY);
-  curY += riskRowH; // 718
+  curY += riskRowH; // 700
 
-  // 4. Bottom Bold Red Stop Bar (y=722..756)
+  // 4. Bottom Bold Red Stop Bar (y=716..740/752 — 16 pt clearance below Row 5, cleanly above y=758!)
   const redStopActive = isBriefRedStopActive(brief);
-  const stopBarY = 722;
-  const stopBarH = redStopActive ? 34 : 24;
+  const stopBarY = 716;
+  const stopBarH = redStopActive ? 36 : 24;
 
   setFill(doc, COLORS.crimson);
   setStroke(doc, COLORS.redText, 0.8);
@@ -1572,17 +1607,17 @@ export function buildJobBriefPdfDoc(
   doc.text(
     'IF AFTER MITIGATION JOB IS STILL IN RED - STOP - MUST CALL SUPERVISOR.',
     PAGE_W / 2,
-    redStopActive ? stopBarY + 12.2 : stopBarY + 15,
+    redStopActive ? stopBarY + 12.5 : stopBarY + 15,
     { align: 'center' }
   );
 
   if (redStopActive) {
     setFill(doc, COLORS.yellowAlert);
-    doc.rect(MARGIN + 3, stopBarY + 16.5, USABLE_W - 6, 14.5, 'F');
+    doc.rect(MARGIN + 3, stopBarY + 17, USABLE_W - 6, 15.5, 'F');
     const stampText = brief.redStopSupervisorCallLogged
       ? `RED STOP ACTIVE - SUPERVISOR CALL LOGGED${
           brief.redStopCallTimestamp
-            ? ` (${cleanPdfText(brief.redStopCallTimestamp)})`
+            ? ` (${formatPdfTimestampText(brief.redStopCallTimestamp)})`
             : ''
         }${
           brief.redStopCallNotes
@@ -1591,7 +1626,7 @@ export function buildJobBriefPdfDoc(
         }`
       : 'UNLOGGED RED STOP - DO NOT PROCEED UNTIL SUPERVISOR CALL IS LOGGED!';
     setText(doc, COLORS.redText, 7.2, 'bold');
-    doc.text(truncateSingleLine(doc, stampText, USABLE_W - 14), PAGE_W / 2, stopBarY + 26.2, {
+    doc.text(truncateSingleLine(doc, stampText, USABLE_W - 14), PAGE_W / 2, stopBarY + 27.2, {
       align: 'center',
     });
   }
@@ -1606,15 +1641,26 @@ export function buildJobBriefPdfDoc(
 // LAYOUT #2: buildUasPreflightPdfDoc — STRICTLY 1 LETTER PAGE (612 x 792 pt)
 // ---------------------------------------------------------------------------
 
-function buildUasRowConditionText(row: UasChecklistRow, uas: UasPreflightData): string {
+interface MeasuredUasRow {
+  row: UasChecklistRow;
+  itemLines: string[];
+  condLines: string[];
+  weatherLine: string | null;
+  height: number;
+}
+
+function buildUasRowConditionParts(
+  row: UasChecklistRow,
+  uas: UasPreflightData
+): { mainText: string; weatherLine: string | null } {
   const base = cleanPdfText(row.acceptableCondition, false);
 
   if (row.no === '1a') {
     const approved = cleanPdfText(uas.planApprovedBy, false) || '________';
     if (/approved by:\s*$/i.test(base)) {
-      return `${base} ${approved}`;
+      return { mainText: `${base} ${approved}`, weatherLine: null };
     }
-    return `${base} Approved by: ${approved}`;
+    return { mainText: `${base} Approved by: ${approved}`, weatherLine: null };
   }
 
   if (row.no === '2') {
@@ -1622,41 +1668,96 @@ function buildUasRowConditionText(row: UasChecklistRow, uas: UasPreflightData): 
     const temp = cleanPdfText(uas.weatherTemp, false) || '--';
     const precip = cleanPdfText(uas.weatherPrecip, false) || '--';
     const f3 = cleanPdfText(uas.weatherForecastLt15, false) || '--';
-    return `${base}\nWind: ${wind} | Temp: ${temp} | Precip: ${precip} | 3hr: ${f3}`;
+    return {
+      mainText: base,
+      weatherLine: `Wind: ${wind} | Temp: ${temp} | Precip: ${precip} | <15 Forecast: ${f3}`,
+    };
   }
 
   if (row.no === '9') {
     const approved = cleanPdfText(uas.sensorApprovedBy, false) || '________';
-    return `${base} Approved by: ${approved}`;
+    if (/approved by:\s*$/i.test(base)) {
+      return { mainText: `${base} ${approved}`, weatherLine: null };
+    }
+    return { mainText: `${base} Approved by: ${approved}`, weatherLine: null };
   }
 
   if (row.no === '14') {
     const alt = cleanPdfText(uas.rthAltitudeFt, false) || '--';
-    return `${base} RTH Alt: ${alt} ft AGL`;
+    return { mainText: `${base}  -  RTH Alt: ${alt} ft AGL`, weatherLine: null };
   }
 
   if (row.no === '15') {
-    const formattedModes = ALL_FLIGHT_MODES.map((m) => {
+    const formattedModes = ALL_FLIGHT_MODES.map((m, idx) => {
+      const prefix = idx === ALL_FLIGHT_MODES.length - 1 ? 'or ' : '';
       if (uas.flightMode === m) {
         if (m === 'Other' && cleanPdfText(uas.flightModeOther, false)) {
-          return `[Other: ${cleanPdfText(uas.flightModeOther, false)}]`;
+          return `${prefix}[Other: ${cleanPdfText(uas.flightModeOther, false)}]`;
         }
-        return `[${m}]`;
+        return `${prefix}[${m}]`;
       }
-      return m;
-    }).join(' / ');
-    return `Verify flight control app & mode: ${formattedModes}`;
+      return `${prefix}${m}`;
+    }).join(', ');
+    return { mainText: formattedModes, weatherLine: null };
   }
 
   if (row.no === '16') {
-    const activeRadius =
+    const fixedText = 'Clear for > 100 ft radius - Fixed Wing';
+    const rotaryText = 'Clear for > 25 ft radius - Rotary Wing';
+    const highlighted =
       uas.airframeType === 'FIXED_WING'
-        ? '>= 100 ft (Fixed Wing)'
-        : '>= 25 ft (Rotary)';
-    return `Flat, clear launch pad; clear of non-participants. Active: [${activeRadius}]`;
+        ? `[${fixedText}] | ${rotaryText}`
+        : `${fixedText} | [${rotaryText}]`;
+    return { mainText: highlighted, weatherLine: null };
   }
 
-  return base;
+  return { mainText: base, weatherLine: null };
+}
+
+function measureUasRows(
+  doc: jsPDF,
+  rows: UasChecklistRow[],
+  uas: UasPreflightData,
+  itemColW: number,
+  condColW: number,
+  maxTotalH: number,
+  opts: {
+    fontSize: number;
+    lineH: number;
+    padY: number;
+    minRowH: number;
+    maxCondLines: number;
+  }
+): MeasuredUasRow[] {
+  const measured: MeasuredUasRow[] = rows.map((row) => {
+    setText(doc, COLORS.slateDark, opts.fontSize, 'bold');
+    const itemLines = clampWrappedLines(doc, row.item, itemColW - 7, 2, false);
+
+    setText(doc, COLORS.black, opts.fontSize, 'normal');
+    const { mainText, weatherLine } = buildUasRowConditionParts(row, uas);
+    const allowedMain = weatherLine ? Math.max(1, opts.maxCondLines - 1) : opts.maxCondLines;
+    const condLines = clampWrappedLines(doc, mainText, condColW - 8, allowedMain, false);
+    const totalCondLines = condLines.length + (weatherLine ? 1 : 0);
+    const effectiveLines = Math.max(1, itemLines.length, totalCondLines);
+    const naturalH = Math.max(opts.minRowH, effectiveLines * opts.lineH + opts.padY);
+
+    return {
+      row,
+      itemLines,
+      condLines,
+      weatherLine: weatherLine ? truncateSingleLine(doc, weatherLine, condColW - 8) : null,
+      height: naturalH,
+    };
+  });
+
+  const totalNatural = measured.reduce((sum, m) => sum + m.height, 0);
+  if (totalNatural > maxTotalH && totalNatural > 0) {
+    const ratio = maxTotalH / totalNatural;
+    measured.forEach((m) => {
+      m.height *= ratio;
+    });
+  }
+  return measured;
 }
 
 export function buildUasPreflightPdfDoc(
@@ -1710,11 +1811,11 @@ export function buildUasPreflightPdfDoc(
       ? cleanPdfText(uas.purposeOther, false) || 'Other'
       : cleanPdfText(uas.purposeOfFlight, false);
   const resolvedLocationTime = `${cleanPdfText(uas.locationTime, false)}${
-    uas.airspaceAttachedNoted ? ' [Airspace map attached]' : ''
+    uas.airspaceAttachedNoted ? ' <<Airspace map noted attached>>' : ''
   }`.trim();
 
   drawLabeledField(doc, MARGIN, metaY, metaHalfW, metaRowH, 'Pilot in Command:', uas.pilotInCommand);
-  drawLabeledField(doc, metaRightX, metaY, metaHalfW, metaRowH, 'Date:', uas.date);
+  drawLabeledField(doc, metaRightX, metaY, metaHalfW, metaRowH, 'Date:', formatPdfDate(uas.date));
 
   drawLabeledField(
     doc,
@@ -1751,7 +1852,8 @@ export function buildUasPreflightPdfDoc(
     metaHalfW,
     metaRowH,
     'Location/Time:',
-    resolvedLocationTime
+    resolvedLocationTime,
+    { valueFontSize: uas.airspaceAttachedNoted ? 6.3 : 6.9 }
   );
 
   drawLabeledField(
@@ -1807,7 +1909,7 @@ export function buildUasPreflightPdfDoc(
     uas.restrictedAuthorizedTitle
   );
 
-  // 4. Pre-Start Checklist Single-Column Table (y=162..575)
+  // 4. Pre-Start Checklist Single-Column Table (dynamic row heights inside fixed Page-1 budget)
   const colWidths = [24, 104, 406, 30]; // sum = 564 exact
   const colX = [
     MARGIN,
@@ -1860,68 +1962,64 @@ export function buildUasPreflightPdfDoc(
   const preStartRows = (uas.rows || [])
     .filter((r) => r.section === 'preStart')
     .slice(0, 18);
-  const preRowCount = Math.max(preStartRows.length, 1);
-  const preMaxTotalH = 382; // y=193..575
-  const preRowH = Math.min(21.2, preMaxTotalH / preRowCount);
+  const preLineH = 7.9;
+  const measuredPre = measureUasRows(
+    doc,
+    preStartRows,
+    uas,
+    colWidths[1],
+    colWidths[2],
+    374, // y=193..567 max so Motor Start + Proceed Banner + Notes fit comfortably on Page 1
+    { fontSize: 6.6, lineH: preLineH, padY: 7.4, minRowH: 16.0, maxCondLines: 3 }
+  );
 
   let rowY = tblHdrY + tblHdrH; // 193
-  preStartRows.forEach((row, idx) => {
+  measuredPre.forEach((m, idx) => {
+    const rh = m.height;
     setFill(doc, idx % 2 === 1 ? COLORS.bgSubtle : COLORS.white);
     setStroke(doc, COLORS.borderLight, 0.45);
-    doc.rect(MARGIN, rowY, USABLE_W, preRowH, 'FD');
+    doc.rect(MARGIN, rowY, USABLE_W, rh, 'FD');
     for (let c = 1; c < colX.length; c += 1) {
-      doc.line(colX[c], rowY, colX[c], rowY + preRowH);
+      doc.line(colX[c], rowY, colX[c], rowY + rh);
     }
 
     // No
-    setText(doc, COLORS.navy, 6.8, 'bold');
-    doc.text(cleanPdfText(row.no), colX[0] + colWidths[0] / 2, rowY + preRowH * 0.62, {
+    setText(doc, COLORS.navy, 6.7, 'bold');
+    doc.text(cleanPdfText(m.row.no), colX[0] + colWidths[0] / 2, rowY + rh / 2 + 2.3, {
       align: 'center',
     });
 
-    // Item (max 2 lines)
-    setText(doc, COLORS.slateDark, 6.7, 'bold');
-    const itemLines = clampWrappedLines(doc, row.item, colWidths[1] - 7, 2, false);
-    const itemTopY = itemLines.length > 1 ? rowY + 8.6 : rowY + preRowH * 0.62;
-    itemLines.forEach((line, lIdx) => {
-      doc.text(line, colX[1] + 3.5, itemTopY + lIdx * 7.8);
+    // Item (vertically centered)
+    setText(doc, COLORS.slateDark, 6.6, 'bold');
+    const itemBlockH = m.itemLines.length * preLineH;
+    const itemStartY = rowY + (rh - itemBlockH) / 2 + preLineH * 0.78;
+    m.itemLines.forEach((line, lIdx) => {
+      doc.text(line, colX[1] + 3.5, itemStartY + lIdx * preLineH);
     });
 
-    // Acceptable Condition (strictly max 2 lines!)
+    // Acceptable Condition (vertically centered, never truncated on verbatim rev3 rows!)
+    const allCondCount = m.condLines.length + (m.weatherLine ? 1 : 0);
+    const condBlockH = Math.max(1, allCondCount) * preLineH;
+    const condStartY = rowY + (rh - condBlockH) / 2 + preLineH * 0.78;
     setText(doc, COLORS.black, 6.6, 'normal');
-    const condRaw = buildUasRowConditionText(row, uas);
-    let condLines: string[];
-    if (row.no === '2' && condRaw.includes('\n')) {
-      const [reqPart, wxPart] = condRaw.split('\n');
-      condLines = [
-        truncateSingleLine(doc, reqPart, colWidths[2] - 8),
-        truncateSingleLine(doc, wxPart, colWidths[2] - 8),
-      ];
-    } else {
-      condLines = clampWrappedLines(doc, condRaw, colWidths[2] - 8, 2, false);
-    }
-    const condTopY = condLines.length > 1 ? rowY + 8.6 : rowY + preRowH * 0.62;
-    condLines.forEach((line, lIdx) => {
-      if (row.no === '2' && lIdx === 1) {
-        setText(doc, COLORS.navy, 6.5, 'bold');
-      } else {
-        setText(doc, COLORS.black, 6.6, 'normal');
-      }
-      doc.text(line, colX[2] + 4, condTopY + lIdx * 7.8);
+    m.condLines.forEach((line, lIdx) => {
+      doc.text(line, colX[2] + 4, condStartY + lIdx * preLineH);
     });
+    if (m.weatherLine) {
+      setText(doc, COLORS.navy, 6.4, 'bold');
+      doc.text(m.weatherLine, colX[2] + 4, condStartY + m.condLines.length * preLineH);
+    }
 
-    // Status vector checkbox
-    drawUasStatusCell(doc, colX[3], rowY, colWidths[3], preRowH, row.status);
-
-    rowY += preRowH;
+    drawUasStatusCell(doc, colX[3], rowY, colWidths[3], rh, m.row.status);
+    rowY += rh;
   });
 
   // Outer frame around Pre-Start table
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(MARGIN, tblHdrY, USABLE_W, rowY - tblHdrY, 'S');
 
-  // 5. Motor Start / Flight Checklist Table (y=579..692)
-  const motorBannerY = Math.min(rowY + 4, 579);
+  // 5. Motor Start / Flight Checklist Table (strictly ends <= 685)
+  const motorBannerY = rowY + 4;
   const motorBannerH = 14;
   setFill(doc, COLORS.navy);
   setStroke(doc, COLORS.navy, 0.7);
@@ -1934,53 +2032,57 @@ export function buildUasPreflightPdfDoc(
   const motorRows = (uas.rows || [])
     .filter((r) => r.section === 'motorStart')
     .slice(0, 6);
-  const motorRowCount = Math.max(motorRows.length, 1);
-  const motorRowH = Math.min(16.4, 98.5 / motorRowCount); // 6 * 16.4 = 98.4 -> ends ~691.4
+  const motorStartTopY = motorBannerY + motorBannerH;
+  const motorMaxH = Math.max(76, 685 - motorStartTopY);
+  const motorLineH = 7.8;
+  const measuredMotor = measureUasRows(
+    doc,
+    motorRows,
+    uas,
+    colWidths[1],
+    colWidths[2],
+    motorMaxH,
+    { fontSize: 6.6, lineH: motorLineH, padY: 7.4, minRowH: 16.0, maxCondLines: 2 }
+  );
 
-  let mY = motorBannerY + motorBannerH;
-  const motorStartTopY = mY;
-  motorRows.forEach((row, idx) => {
+  let mY = motorStartTopY;
+  measuredMotor.forEach((m, idx) => {
+    const rh = m.height;
     setFill(doc, idx % 2 === 1 ? COLORS.bgSubtle : COLORS.white);
     setStroke(doc, COLORS.borderLight, 0.45);
-    doc.rect(MARGIN, mY, USABLE_W, motorRowH, 'FD');
+    doc.rect(MARGIN, mY, USABLE_W, rh, 'FD');
     for (let c = 1; c < colX.length; c += 1) {
-      doc.line(colX[c], mY, colX[c], mY + motorRowH);
+      doc.line(colX[c], mY, colX[c], mY + rh);
     }
 
-    setText(doc, COLORS.navy, 6.8, 'bold');
-    doc.text(cleanPdfText(row.no), colX[0] + colWidths[0] / 2, mY + motorRowH * 0.65, {
+    setText(doc, COLORS.navy, 6.7, 'bold');
+    doc.text(cleanPdfText(m.row.no), colX[0] + colWidths[0] / 2, mY + rh / 2 + 2.3, {
       align: 'center',
     });
 
     setText(doc, COLORS.slateDark, 6.6, 'bold');
-    doc.text(
-      truncateSingleLine(doc, row.item, colWidths[1] - 7),
-      colX[1] + 3.5,
-      mY + motorRowH * 0.65
-    );
-
-    setText(doc, COLORS.black, 6.5, 'normal');
-    const mLines = clampWrappedLines(
-      doc,
-      row.acceptableCondition,
-      colWidths[2] - 8,
-      2,
-      false
-    );
-    const mTopY = mLines.length > 1 ? mY + 6.9 : mY + motorRowH * 0.65;
-    mLines.forEach((line, lIdx) => {
-      doc.text(line, colX[2] + 4, mTopY + lIdx * 7.2);
+    const itemBlockH = m.itemLines.length * motorLineH;
+    const itemStartY = mY + (rh - itemBlockH) / 2 + motorLineH * 0.78;
+    m.itemLines.forEach((line, lIdx) => {
+      doc.text(line, colX[1] + 3.5, itemStartY + lIdx * motorLineH);
     });
 
-    drawUasStatusCell(doc, colX[3], mY, colWidths[3], motorRowH, row.status);
-    mY += motorRowH;
+    setText(doc, COLORS.black, 6.6, 'normal');
+    const condBlockH = Math.max(1, m.condLines.length) * motorLineH;
+    const condStartY = mY + (rh - condBlockH) / 2 + motorLineH * 0.78;
+    m.condLines.forEach((line, lIdx) => {
+      doc.text(line, colX[2] + 4, condStartY + lIdx * motorLineH);
+    });
+
+    drawUasStatusCell(doc, colX[3], mY, colWidths[3], rh, m.row.status);
+    mY += rh;
   });
 
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(MARGIN, motorStartTopY, USABLE_W, mY - motorStartTopY, 'S');
 
-  // 6. Bottom Strip (brings old Page 2 Notes cleanly onto Page 1!)
-  const proceedY = Math.min(mY + 4, 696);
+  // 6. Bottom Strip: Proceed Banner STRICTLY ABOVE Boxed Notes Area (zero overlap!)
+  const proceedY = Math.min(mY + 5, 690);
   const proceedH = 16;
   setFill(doc, COLORS.bgBar);
   setStroke(doc, COLORS.navy, 0.8);
@@ -1993,9 +2095,10 @@ export function buildUasPreflightPdfDoc(
     { align: 'center' }
   );
 
-  // Compact Boxed Notes Area (y=715..757, h=42, STRICTLY max 3 wrapped lines!)
-  const notesY = proceedY + proceedH + 3; // <= 715
-  const notesH = 42;
+  // Compact Boxed Notes Area cleanly below Proceed Banner & cleanly above Footer Rule (y=761)
+  const notesY = proceedY + proceedH + 4;
+  const notesBottomY = 756;
+  const notesH = Math.max(40, notesBottomY - notesY);
   setFill(doc, COLORS.white);
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(MARGIN, notesY, USABLE_W, notesH, 'FD');
@@ -2003,13 +2106,17 @@ export function buildUasPreflightPdfDoc(
   setText(doc, COLORS.slateDark, 7, 'bold');
   doc.text('Notes:', MARGIN + 4.5, notesY + 10.5);
 
+  const maxNoteLines = notesH >= 52 ? 4 : 3;
   setText(doc, COLORS.black, 7, 'normal');
-  const noteLines = clampWrappedLines(doc, uas.notes, USABLE_W - 10, 3, false);
+  const noteLines = clampWrappedLines(doc, uas.notes, USABLE_W - 10, maxNoteLines, false);
   noteLines.forEach((line, idx) => {
-    doc.text(line, MARGIN + 4.5, notesY + 20.5 + idx * 9.2);
+    const ly = notesY + 20.5 + idx * 9.2;
+    if (ly <= notesBottomY - 2.5) {
+      doc.text(line, MARGIN + 4.5, ly);
+    }
   });
 
-  // Tiny Footer Line (y=768)
+  // Tiny Footer Line (y=771)
   const footerRuleY = 761;
   setStroke(doc, COLORS.borderLight, 0.5);
   doc.line(MARGIN, footerRuleY, PAGE_W - MARGIN, footerRuleY);
@@ -2050,7 +2157,6 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   if (typeof btoa === 'function') {
     return btoa(binary);
   }
-  // Pure-JS fallback for environments lacking btoa
   let out = '';
   for (let i = 0; i < bytes.length; i += 3) {
     const b0 = bytes[i];

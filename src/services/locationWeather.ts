@@ -76,8 +76,16 @@ export function formatLocalTime12(input: Date | string = new Date()): string {
   return `${h12}:${String(minutes).padStart(2, '0')} ${period}`;
 }
 
+export function formatUsDate(isoOrRaw: string | null | undefined): string {
+  if (!isoOrRaw) return '';
+  const trimmed = isoOrRaw.trim();
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return isoOrRaw;
+  return `${match[2]}/${match[3]}/${match[1]}`;
+}
+
 export function formatLocalTimestamp(date: Date = new Date()): string {
-  return `${getLocalDateYmd(date)} ${formatLocalTime12(date)}`;
+  return `${formatUsDate(getLocalDateYmd(date))} ${formatLocalTime12(date)}`;
 }
 
 function addMinutesToIsoLocalTime(isoLocal: string | null | undefined, addMinutes: number): string | null {

@@ -657,7 +657,7 @@ def main() -> int:
             )
             time.sleep(0.3)
 
-            # Open SettingsModal -> verify 0 overflow -> upload padded 4:3 PNG logo -> verify auto-trim & white badge
+            # Open SettingsModal -> set remembered Pilot & FAA Reg # -> upload padded 4:3 PNG logo
             cdp.eval_js(
                 """
                 (() => {
@@ -668,6 +668,27 @@ def main() -> int:
             )
             time.sleep(0.5)
             assert_no_overflow("Mobile 390x844 — SettingsModal")
+
+            # Fill remembered Default Pilot / Briefer Name & FAA Reg No to test v1.0.1 auto-sync
+            cdp.eval_js(
+                """
+                (() => {
+                  const setVal = (el, val) => {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
+                  const inputs = Array.from(document.querySelectorAll('input'));
+                  const pilotIn = inputs.find(i => (i.placeholder || '').includes('Full Name'));
+                  const initIn = inputs.find(i => (i.placeholder || '').includes('JD'));
+                  const faaIn = inputs.find(i => (i.placeholder || '').includes('FA3'));
+                  if (pilotIn) setVal(pilotIn, 'Alex Field');
+                  if (initIn) setVal(initIn, 'AF');
+                  if (faaIn) setVal(faaIn, 'FA3M300TEST');
+                })()
+                """
+            )
+            time.sleep(0.3)
 
             # Locate file input for logo upload and pass our padded 4:3 PNG
             doc_node = cdp.call("DOM.getDocument", {"depth": -1})["root"]["nodeId"]
@@ -700,7 +721,6 @@ def main() -> int:
             assert any(i["srcPrefix"].startswith("data:image/jpeg") and i["natW"] > 0 for i in logo_check), (
                 f"Auto-trimmed JPEG logo not rendered after upload: {logo_check}"
             )
-            # Original was 400x300 (ratio 1.33); trimmed graphic is ~252x188 + margin (~260x196) — natW must be < 360
             trimmed_img = next(i for i in logo_check if i["srcPrefix"].startswith("data:image/jpeg"))
             assert trimmed_img["natW"] < 380 and trimmed_img["natH"] < 280, (
                 f"Logo did not appear auto-trimmed from 400x300: {trimmed_img}"
@@ -718,6 +738,50 @@ def main() -> int:
                 """
             )
             time.sleep(0.4)
+
+            # Populate real-world Job Brief crew address ('320 Marhill Court, Crystal Lake, Illinois') + Work Order/Task
+            cdp.eval_js(
+                """
+                (() => {
+                  const setVal = (el, val) => {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
+                  const inputs = Array.from(document.querySelectorAll('input'));
+                  const woIn = inputs.find(i => i.placeholder === 'WO #');
+                  const taskIn = inputs.find(i => (i.placeholder || '').includes('Task'));
+                  const locIn = inputs.find(i => (i.placeholder || '').includes('Address, intersection'));
+                  if (woIn) setVal(woIn, '26-352');
+                  if (taskIn) setVal(taskIn, '26-352');
+                  if (locIn) setVal(locIn, '320 Marhill Court, Crystal Lake, Illinois');
+
+                  const addCrewBtn = Array.from(document.querySelectorAll('button')).find(b => /Add Crew Row/i.test(b.textContent || ''));
+                  if (addCrewBtn) addCrewBtn.click();
+                })()
+                """
+            )
+            time.sleep(0.35)
+            cdp.eval_js(
+                """
+                (() => {
+                  const setVal = (el, val) => {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
+                  const crewName = document.querySelector('input[aria-label="Crew Name"]');
+                  const crewInit = document.querySelector('input[aria-label="Employee Initials"]');
+                  const crewLoc = document.querySelector('input[aria-label="Employee Job Locations"]');
+                  if (crewName) setVal(crewName, 'Alex Field');
+                  if (crewInit) setVal(crewInit, 'AF');
+                  if (crewLoc) setVal(crewLoc, '320 Marhill Court, Crystal Lake, Illinois');
+                  const briefBtn = Array.from(document.querySelectorAll('button')).find(b => /1st Brief/i.test(b.textContent || ''));
+                  if (briefBtn) briefBtn.click();
+                })()
+                """
+            )
+            time.sleep(0.3)
 
             # Open HistoryModal -> verify 0 overflow -> close
             cdp.eval_js(
@@ -777,45 +841,72 @@ def main() -> int:
             time.sleep(0.5)
             assert_no_overflow("Mobile 390x844 — Drone Pre-Flight")
 
-            # Verify drone dropdown + 1a..17 & 1..6 + enter 600-char notes
+            # Verify remembered Pilot/FAA auto-fill + DJI M300 RTK + verbatim rev3 items + 600-char notes
             uas_check = cdp.eval_js(
                 """
                 (() => {
+                  const inputs = Array.from(document.querySelectorAll('input'));
+                  const picIn = inputs.find(i => (i.placeholder || '').includes('PIC full name'));
+                  const faaIn = inputs.find(i => (i.placeholder || '').includes('FA3'));
+                  const autoFilledPic = picIn ? picIn.value : '';
+                  const autoFilledFaa = faaIn ? faaIn.value : '';
+
+                  // Check airspace attached checkbox
+                  const airCb = inputs.find(i => i.type === 'checkbox');
+                  if (airCb && !airCb.checked) airCb.click();
+
+                  // Verify drone dropdown has DJI M300 RTK selected and supports switching
                   const selects = Array.from(document.querySelectorAll('select'));
-                  const droneSel = selects.find(s => Array.from(s.options).some(o => o.value === 'DJI Phantom'));
-                  let switchedMode = null;
-                  if (droneSel) {
-                    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
-                    setter.call(droneSel, 'DJI Phantom');
-                    droneSel.dispatchEvent(new Event('change', { bubbles: true }));
-                  }
+                  const droneSel = selects.find(s => Array.from(s.options).some(o => o.value === 'DJI M300 RTK'));
+                  const initialDrone = droneSel ? droneSel.value : '';
+
+                  // Tick Check All Ready so PDF renders vector checkmarks across rev3 rows
+                  const checkAllBtn = Array.from(document.querySelectorAll('button')).find(b => /Check All Ready/i.test(b.textContent || ''));
+                  if (checkAllBtn) checkAllBtn.click();
+
                   const ta = Array.from(document.querySelectorAll('textarea')).pop();
                   const longNotes = 'Field drone pre-flight note testing strict single-page truncation: ' +
-                    'Maintain VLOS at all times with VO positioned along south ridge, keep >= 25 ft clear rotary launch radius, ' +
+                    'Maintain VLOS at all times with VO positioned along south ridge, keep > 25 ft clear rotary launch radius, ' +
                     'monitor gusts near tree canopy, verify Remote ID broadcast beacon active and charged before motor start, ' +
-                    'confirm 500 ft below clouds and 2000 ft horizontal clearance per 14 CFR 107.51(d), check SD cards formatted ' +
+                    'confirm 500 ft below clouds and 2,000 ft horizontal clearance per 14 CFR 107.51(d), check SD cards formatted ' +
                     'with >= 64GB free, inspect all propellers and fasteners, verify RTH altitude above tallest structure at 250 ft AGL, ' +
-                    'and land with at least 25 percent battery reserve for safe turnaround across all survey corridors.';
+                    'and land with at least 25 percent battery reserve for safe turnaround across all survey corridors. ' +
+                    'Additional overflow verification text confirming multi-line clamp appends ellipsis cleanly on Page 1 without spill.';
                   if (ta) {
                     const taSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
                     taSetter.call(ta, longNotes);
                     ta.dispatchEvent(new Event('input', { bubbles: true }));
                   }
+                  const txt = document.body.innerText;
                   return {
                     hasDroneSel: !!droneSel,
+                    initialDrone,
+                    autoFilledPic,
+                    autoFilledFaa,
                     notesLen: longNotes.length,
-                    bodyHas1a: document.body.innerText.includes('1a'),
-                    bodyHas17: document.body.innerText.includes('17'),
-                    bodyHas10751: document.body.innerText.includes('107.51(d)'),
+                    bodyHas1a: txt.includes('1a'),
+                    bodyHas17: txt.includes('17'),
+                    bodyHas10751: txt.includes('107.51(d)'),
+                    bodyHasDronetag: txt.includes('Dronetag'),
+                    bodyHas2640: txt.includes('2,640 feet'),
+                    bodyHasGroundObs: txt.includes('Ground Obstructions'),
                   };
                 })()
                 """
             )
             time.sleep(0.5)
-            assert uas_check["hasDroneSel"] and uas_check["bodyHas1a"] and uas_check["bodyHas17"], (
-                f"Drone Pre-Flight parity check failed: {uas_check}"
-            )
-            print(f"[PASS] Drone Pre-Flight controls & 600-char notes populated: {uas_check}")
+            assert uas_check["autoFilledPic"] == "Alex Field", f"Pilot auto-fill failed: {uas_check}"
+            assert uas_check["autoFilledFaa"] == "FA3M300TEST", f"FAA Reg auto-fill failed: {uas_check}"
+            assert (
+                uas_check["hasDroneSel"]
+                and uas_check["initialDrone"] == "DJI M300 RTK"
+                and uas_check["bodyHas1a"]
+                and uas_check["bodyHas17"]
+                and uas_check["bodyHasDronetag"]
+                and uas_check["bodyHas2640"]
+                and uas_check["bodyHasGroundObs"]
+            ), f"Drone Pre-Flight rev3 parity check failed: {uas_check}"
+            print(f"[PASS] Drone Pre-Flight auto-fill, DJI M300 RTK, verbatim rev3 & 600-char notes verified: {uas_check}")
             cdp.screenshot(out_dir / "04_mobile_drone_preflight.png")
 
             # Export 1-Page Drone Pre-Flight PDF with 600-char notes

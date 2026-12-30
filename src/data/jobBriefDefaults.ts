@@ -300,6 +300,10 @@ export function createDefaultRiskRows(): RiskRowState[] {
   ];
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function appendNoteLine(existing: string, note: string): string {
   const trimmed = existing.trim();
   if (!trimmed) return note;
@@ -321,6 +325,34 @@ function removeNoteLine(existing: string, note: string): string {
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && l !== note);
   return lines.join('\n');
+}
+
+function appendInlineNote(existing: string, note: string, separator = ' · '): string {
+  const trimmed = existing.trim();
+  if (!trimmed) return note;
+  if (trimmed.includes(note)) return trimmed;
+  return `${trimmed}${separator}${note}`;
+}
+
+function removeInlineNote(existing: string, note: string): string {
+  const trimmed = existing.trim();
+  if (!trimmed || !trimmed.includes(note)) return trimmed;
+
+  const escaped = escapeRegExp(note);
+  const cleanedLines = trimmed
+    .split(/\r?\n/)
+    .map((line) => {
+      let next = line.trim();
+      if (!next.includes(note)) return next;
+      next = next.replace(new RegExp(`\\s*·\\s*${escaped}\\s*·\\s*`, 'g'), ' · ');
+      next = next.replace(new RegExp(`\\s*·\\s*${escaped}\\s*$`, 'g'), '');
+      next = next.replace(new RegExp(`^\\s*${escaped}\\s*·\\s*`, 'g'), '');
+      next = next.replace(new RegExp(`\\s*${escaped}\\s*`, 'g'), ' ');
+      return next.replace(/\s*·\s*$/, '').replace(/^\s*·\s*/, '').trim();
+    })
+    .filter((line) => line.length > 0);
+
+  return cleanedLines.join('\n');
 }
 
 export function createDefaultJobBrief(
@@ -466,7 +498,7 @@ export function applySiteContextModifier(
           ? SUBSTATION_MAD_DEFAULT
           : current.zop.madRequirements,
       },
-      starDetails: appendNoteLine(current.starDetails, SUBSTATION_STAR_NOTE),
+      starDetails: appendInlineNote(current.starDetails, SUBSTATION_STAR_NOTE, ' · '),
       riskRows: nextRiskRows,
     };
   }
@@ -511,7 +543,7 @@ export function applySiteContextModifier(
       ...current.zop,
       madRequirements: nextMad,
     },
-    starDetails: removeNoteLine(current.starDetails, SUBSTATION_STAR_NOTE),
+    starDetails: removeInlineNote(current.starDetails, SUBSTATION_STAR_NOTE),
     riskRows: nextRiskRows,
   };
 }

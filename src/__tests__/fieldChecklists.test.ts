@@ -35,9 +35,14 @@ import {
   createDefaultUasRows,
   createDefaultUasPreflight,
   applyDroneModelDefaults,
+  migrateUasRowsToRev3,
   sanitizeUasForDuplicate,
   evaluateWeatherGoNoGo,
 } from '../data/uasDefaults';
+import {
+  formatUsDate,
+  formatLocalTimestamp,
+} from '../services/locationWeather';
 import { classifyFaaAirspace } from '../services/airspaceService';
 import {
   extractCoordsFromGoogleMapsUrl,
@@ -61,6 +66,10 @@ function bytesToLatin1(bytes: Uint8Array): string {
     out += String.fromCharCode(bytes[i]);
   }
   return out;
+}
+
+function unescapePdfText(raw: string): string {
+  return raw.replace(/\\\(/g, '(').replace(/\\\)/g, ')').replace(/\\\\/g, '\\');
 }
 
 describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
@@ -284,7 +293,7 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(subEnergyRow.after).toBe('MED');
       expect(subEnergyRow.mitigationNotes).toContain(SUBSTATION_ENERGY_NOTE);
       expect(subEnergyRow.mitigationNotes).toContain(customEnergyNote);
-      expect(subBrief.starDetails).toContain(SUBSTATION_STAR_NOTE);
+      expect(subBrief.starDetails).toContain(` · ${SUBSTATION_STAR_NOTE}`);
       expect(subBrief.starDetails).toContain(customStarNote);
       expect(subBrief.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
 
@@ -294,7 +303,7 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(energyRowAgain.mitigationNotes.split(SUBSTATION_ENERGY_NOTE).length - 1).toBe(1);
       expect(subBriefAgain.starDetails.split(SUBSTATION_STAR_NOTE).length - 1).toBe(1);
 
-      // Toggle back to standard -> removes ONLY auto-added substation text/flags, preserves custom notes
+      // Toggle back to standard -> removes ONLY auto-added substation text/flags & ' · ' separator, preserves custom notes
       const reverted = applySiteContextModifier(subBriefAgain, 'standard');
       expect(reverted.siteContext).toBe('standard');
       expect(reverted.ppe.baseFr).toBe(false);
@@ -306,13 +315,27 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(revEnergyRow.mitigationNotes).not.toContain(SUBSTATION_ENERGY_NOTE);
       expect(revEnergyRow.mitigationNotes).toContain(customEnergyNote);
       expect(reverted.starDetails).not.toContain(SUBSTATION_STAR_NOTE);
+      expect(reverted.starDetails).not.toContain(' · ');
       expect(reverted.starDetails).toContain(customStarNote);
       expect(reverted.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
     });
+
+    it('joins default STAR note and SUBSTATION_STAR_NOTE with middot separator and cleanly reverts', () => {
+      const brief = createDefaultJobBrief();
+      expect(brief.starDetails).toBe('AVOID SLIPS, TRIPS & FALLS');
+
+      const sub = applySiteContextModifier(brief, 'activeSubstation');
+      expect(sub.starDetails).toBe(
+        `AVOID SLIPS, TRIPS & FALLS · ${SUBSTATION_STAR_NOTE}`
+      );
+
+      const rev = applySiteContextModifier(sub, 'standard');
+      expect(rev.starDetails).toBe('AVOID SLIPS, TRIPS & FALLS');
+    });
   });
 
-  describe('4. Drone Pre-Flight Parity (Exact 24 Rows, Fleet Defaults, §107.51(d))', () => {
-    it('defines exact 18 Pre-Start (1a, 1b, 2..17) + 6 Motor Start (1..6) = 24 rows with no Post-Flight/Battery Cycle section', () => {
+  describe('4. Drone Pre-Flight Parity (Exact 24 Verbatim rev3 Rows, Migration, Auto-Fill, Fleet Defaults)', () => {
+    it('defines exact 18 Pre-Start (1a, 1b, 2..17) + 6 Motor Start (1..6) verbatim rev3 rows with no Post-Flight/Battery Cycle section', () => {
       const rows = createDefaultUasRows();
       expect(rows).toHaveLength(24);
 
@@ -341,19 +364,130 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
         '16',
         '17',
       ]);
+      expect(preStart.map((r) => r.item)).toEqual([
+        'Flight Plan',
+        'Airspace',
+        'Weather',
+        'SUAS Airframe/Props',
+        'SUAS Battery',
+        'Controller',
+        'Memory Card',
+        'Observer',
+        'Remote ID',
+        'Camera/Gimbal/Sensor',
+        'SUAS Status Lights',
+        'Camera Check',
+        'Compass Calibration',
+        'Flight Limits Set',
+        'Flight Return Home',
+        'Flight Mode',
+        'Take-Off Location',
+        'Landing Gear',
+      ]);
       expect(motorStart.map((r) => r.no)).toEqual(['1', '2', '3', '4', '5', '6']);
+      expect(motorStart.map((r) => r.item)).toEqual([
+        'SUAS Motor Start',
+        'Home Point',
+        'Hover Check',
+        'Flight Telemetry',
+        'Air Traffic',
+        'Ground Obstructions',
+      ]);
+
+      // Exact allowNa flags on rev3 rows (7, 9, 11, 12)
+      expect(rows.filter((r) => r.allowNa).map((r) => r.no)).toEqual(['7', '9', '11', '12']);
 
       // Confirm NO invented Post-Flight / Battery Cycle section
       expect(rows.some((r) => /post-?flight|battery cycle/i.test(r.item))).toBe(false);
 
-      // Confirm 14 CFR §107.51(d) below clouds wording in Item 2
+      // Verbatim rev3 wording checks
       const row2 = preStart.find((r) => r.no === '2')!;
-      expect(row2.acceptableCondition).toMatch(/500 ft below clouds/i);
-      expect(row2.acceptableCondition).toMatch(/107\.51\(d\)/);
+      expect(row2.acceptableCondition).toContain('500 ft below clouds');
+      expect(row2.acceptableCondition).toContain('14 CFR §107.51(d)');
 
-      // Confirm 25 ft rotary radius wording in Item 16
+      const row8 = preStart.find((r) => r.no === '8')!;
+      expect(row8.acceptableCondition).toContain('Dronetag');
+
+      const row13 = preStart.find((r) => r.no === '13')!;
+      expect(row13.acceptableCondition).toContain('< 2,640 feet');
+
       const row16 = preStart.find((r) => r.no === '16')!;
-      expect(row16.acceptableCondition).toMatch(/25 ft/i);
+      expect(row16.acceptableCondition).toContain('> 25 ft radius - Rotary Wing');
+      expect(row16.acceptableCondition).toContain('> 100 ft radius - Fixed Wing');
+    });
+
+    it('migrates legacy v1.0.0 UAS rows to verbatim rev3 while preserving valid statuses and resetting disallowed NA', () => {
+      const legacyRows = createDefaultUasRows().map((r) => {
+        if (r.no === '3' && r.section === 'preStart') {
+          return { ...r, item: 'Area Hazards', status: 'PASS' as const };
+        }
+        if (r.no === '4' && r.section === 'preStart') {
+          // v1.0.0 row 4 (Site Notification) had allowNa: true; rev3 row 4 (SUAS Battery) has allowNa: false!
+          return { ...r, item: 'Site Notification', allowNa: true, status: 'NA' as const };
+        }
+        if (r.no === '9' && r.section === 'preStart') {
+          return { ...r, status: 'NA' as const };
+        }
+        if (r.no === '1' && r.section === 'motorStart') {
+          return { ...r, item: 'Power On Sequence', status: 'STOP' as const };
+        }
+        return r;
+      });
+
+      const migrated = migrateUasRowsToRev3(legacyRows);
+      expect(migrated).toHaveLength(24);
+      expect(migrated.find((r) => r.id === 'pre-3')).toMatchObject({
+        item: 'SUAS Airframe/Props',
+        status: 'PASS',
+      });
+      expect(migrated.find((r) => r.id === 'pre-4')).toMatchObject({
+        item: 'SUAS Battery',
+        allowNa: false,
+        status: 'PENDING',
+      });
+      expect(migrated.find((r) => r.id === 'pre-9')).toMatchObject({
+        item: 'Camera/Gimbal/Sensor',
+        allowNa: true,
+        status: 'NA',
+      });
+      expect(migrated.find((r) => r.id === 'motor-1')).toMatchObject({
+        item: 'SUAS Motor Start',
+        status: 'STOP',
+      });
+    });
+
+    it('auto-syncs remembered Pilot in Command & FAA Reg No to active drafts without overwriting manual edits', () => {
+      expect(checklistStore.getState().uas.pilotInCommand).toBe('');
+      expect(checklistStore.getState().uas.faaRegNo).toBe('');
+
+      checklistStore.updateProfile({
+        pilotBrieferName: 'Casey Pilot',
+        faaRegNo: 'FA3CASEY107',
+      });
+      expect(checklistStore.getState().uas.pilotInCommand).toBe('Casey Pilot');
+      expect(checklistStore.getState().uas.faaRegNo).toBe('FA3CASEY107');
+      expect(checklistStore.getState().brief.personGivingBrief).toBe('Casey Pilot');
+
+      // Updating profile again updates draft when still matching previous remembered value
+      checklistStore.updateProfile({
+        pilotBrieferName: 'Morgan Lead',
+        faaRegNo: 'FA3MORGAN99',
+      });
+      expect(checklistStore.getState().uas.pilotInCommand).toBe('Morgan Lead');
+      expect(checklistStore.getState().uas.faaRegNo).toBe('FA3MORGAN99');
+
+      // Manual override on UAS draft must NOT be clobbered by subsequent profile edits
+      checklistStore.updateUas((prev) => ({
+        ...prev,
+        pilotInCommand: 'Guest Pilot',
+        faaRegNo: 'FA3GUEST01',
+      }));
+      checklistStore.updateProfile({
+        pilotBrieferName: 'Taylor Chief',
+        faaRegNo: 'FA3TAYLOR88',
+      });
+      expect(checklistStore.getState().uas.pilotInCommand).toBe('Guest Pilot');
+      expect(checklistStore.getState().uas.faaRegNo).toBe('FA3GUEST01');
     });
 
     it('defines exact Aircraft, Purpose, Flight Mode options and per-drone smart defaults', () => {
@@ -703,11 +837,35 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
     });
   });
 
-  describe('8. STRICT PDF Page Counts, Header, Notes Clamp & Blank Template Fields', () => {
-    it('generateJobBriefPdf produces %PDF- with STRICTLY 2 pages and omits blank optional fields', async () => {
-      const brief = createDefaultJobBrief();
+  describe('8. STRICT PDF Page Counts, US Dates, Clean N/A Cascade, Notes Clamp & Blank Template Fields', () => {
+    it('formats dates as US MM/DD/YYYY in locationWeather helpers', () => {
+      expect(formatUsDate('2026-12-29')).toBe('12/29/2026');
+      expect(formatUsDate('2026-01-05')).toBe('01/05/2026');
+      expect(formatUsDate('N/A')).toBe('N/A');
+      expect(formatUsDate('')).toBe('');
+
+      const ts = formatLocalTimestamp(new Date(2026, 11, 29, 20, 31, 0));
+      expect(ts).toBe('12/29/2026 8:31 PM');
+    });
+
+    it('generateJobBriefPdf produces %PDF- with STRICTLY 2 pages, US dates, ZOP N/A cascade, no duplicate body N/A, and omits Sub-Hazards: None flagged', async () => {
+      let brief = createDefaultJobBrief();
+      brief = applySiteContextModifier(brief, 'activeSubstation');
+      brief.date = '2026-12-29';
       brief.workOrderNo = 'WO-2026-101';
-      brief.jobLocation = '100 Main St, Survey Site';
+      brief.jobLocation = '320 Marhill Court, Crystal Lake, Illinois';
+      brief.crewRows = [
+        {
+          id: 'c1',
+          name: 'Alex Field',
+          initials: 'AF',
+          firstBrief: true,
+          firstBriefAt: '8:15 AM',
+          secondBrief: false,
+          secondBriefAt: null,
+          jobLocations: '320 Marhill Court, Crystal Lake, Illinois',
+        },
+      ];
       const blankTemplate: TemplateConfig = {
         ...DEFAULT_TEMPLATE_CONFIG,
         briefFormCode: '',
@@ -723,15 +881,44 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       const header = bytesToLatin1(res.bytes.slice(0, 5));
       expect(header).toBe('%PDF-');
 
-      const rawText = bytesToLatin1(res.bytes);
-      expect(rawText).not.toMatch(/\\\\\\\\[a-zA-Z0-9_.-]+\\/);
+      const rawText = unescapePdfText(bytesToLatin1(res.bytes));
+      expect(rawText).not.toMatch(/\\\\[a-zA-Z0-9_.-]+\\/);
       expect(rawText).not.toContain('placeholder');
+      // US Date format MM/DD/YYYY (not YYYY-MM-DD)
+      expect(rawText).toContain('12/29/2026');
+      expect(rawText).not.toContain('2026-12-29');
+      // Omit "Sub-Hazards: None flagged" when 0 sub-hazards selected (Error Traps defaults to [])
+      expect(rawText).not.toContain('None flagged');
+      // Still prints MAD Requirements even when ZOP masterNa is true
+      expect(rawText).toContain('10 ft 0 in (Unqualified / Survey Default)');
+      // Preserves middot in STAR Points
+      expect(rawText).toContain("AVOID SLIPS, TRIPS & FALLS \u00b7 OBSERVE MAD");
+      // No duplicate body "(N/A) Tj" when header N/A boxes are checked:
+      // Compare against toggling midShiftNa/conditionChangeNa/workersAlterationNa off (still empty body)
+      const briefUncheckedNa = {
+        ...brief,
+        midShiftNa: false,
+        conditionChangeNa: false,
+        zop: { ...brief.zop, masterNa: false, workersAlterationNa: false },
+      };
+      const uncheckedRes = await generateJobBriefPdf(briefUncheckedNa, blankTemplate);
+      const countNaLabels = (pdfBytes: Uint8Array) =>
+        (bytesToLatin1(pdfBytes).match(/\(N\/A\) Tj/g) || []).length;
+      // Same exact count of "(N/A) Tj" labels (header labels only — ZERO extra body "N/A" strings!)
+      expect(countNaLabels(res.bytes)).toBe(countNaLabels(uncheckedRes.bytes));
+      // ZOP master N/A cascade draws additional vector checkmarks on all PENDING ZOP sub-rows
+      const countCheckCap = (pdfBytes: Uint8Array) =>
+        (bytesToLatin1(pdfBytes).match(/\b1 J\b/g) || []).length;
+      expect(countCheckCap(res.bytes)).toBeGreaterThan(countCheckCap(uncheckedRes.bytes) + 5);
     });
 
-    it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page even with 600-character notes', async () => {
+    it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page, US dates, verbatim rev3 items, and clean 600+ char notes clamp', async () => {
       const uas = createDefaultUasPreflight();
+      uas.date = '2026-12-29';
       uas.pilotInCommand = 'Jordan Pilot';
+      uas.faaRegNo = 'FA3TEST107';
       uas.projectNoDesc = 'Corridor Topo Survey 2026';
+      uas.airspaceAttachedNoted = true;
       uas.notes =
         'Long field mission notes checking strict single-page truncation behavior: ' +
         'Wind shifts expected near tree line after 11:00 AM, maintain visual line of sight ' +
@@ -740,8 +927,10 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
         'prior to photogrammetry grid start, log landing reserve at 30 percent, inspect props ' +
         'between flights, coordinate site access with superintendent on channel 2, and confirm ' +
         'no low-flying agricultural aircraft operating in the vicinity of the survey boundary. ' +
-        'Verify spare controller battery and landing pad anchors prior to final motor start.';
-      expect(uas.notes.length).toBeGreaterThanOrEqual(600);
+        'Verify spare controller battery and landing pad anchors prior to final motor start. ' +
+        'Additional overflow verification text confirming multi-line clamp appends ellipsis ' +
+        'cleanly without ever spilling onto a second page under any field note length.';
+      expect(uas.notes.length).toBeGreaterThanOrEqual(800);
 
       const blankTemplate: TemplateConfig = {
         ...DEFAULT_TEMPLATE_CONFIG,
@@ -757,8 +946,15 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       const header = bytesToLatin1(res.bytes.slice(0, 5));
       expect(header).toBe('%PDF-');
 
-      const rawText = bytesToLatin1(res.bytes);
-      expect(rawText).not.toMatch(/\\\\\\\\[a-zA-Z0-9_.-]+\\/);
+      const rawText = unescapePdfText(bytesToLatin1(res.bytes));
+      expect(rawText).not.toMatch(/\\\\[a-zA-Z0-9_.-]+\\/);
+      expect(rawText).toContain('12/29/2026');
+      expect(rawText).not.toContain('2026-12-29');
+      expect(rawText).toContain('Dronetag');
+      expect(rawText).toContain('2,640 feet');
+      expect(rawText).toContain('Ground Obstructions');
+      expect(rawText).toContain('<<Airspace map noted attached>>');
+      expect(rawText).toContain('...');
     });
   });
 });

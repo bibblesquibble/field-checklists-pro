@@ -9,6 +9,7 @@ import {
 import {
   DEFAULT_DRONE_FLEET,
   createDefaultUasPreflight,
+  migrateUasRowsToRev3,
   sanitizeUasForDuplicate,
 } from '../data/uasDefaults';
 import {
@@ -287,6 +288,68 @@ export interface ChecklistStoreSnapshot {
   hydrated: boolean;
 }
 
+function migrateSavedUasDraft(draft: UasPreflightData): UasPreflightData {
+  return {
+    ...draft,
+    rows: migrateUasRowsToRev3(draft.rows),
+  };
+}
+
+function syncRememberedProfileToDrafts(
+  prevProfile: ProfileSettings | null,
+  nextProfile: ProfileSettings,
+  brief: JobBriefingData,
+  uas: UasPreflightData,
+): {
+  brief: JobBriefingData;
+  uas: UasPreflightData;
+  briefChanged: boolean;
+  uasChanged: boolean;
+} {
+  const prevPilot = prevProfile?.pilotBrieferName.trim() ?? '';
+  const nextPilot = nextProfile.pilotBrieferName.trim();
+  const prevFaa = prevProfile?.faaRegNo.trim() ?? '';
+  const nextFaa = nextProfile.faaRegNo.trim();
+
+  let nextUas = uas;
+  let uasChanged = false;
+
+  const curPic = uas.pilotInCommand.trim();
+  const canSyncPic =
+    prevProfile === null
+      ? !curPic && nextPilot !== ''
+      : (!curPic && nextPilot !== '') || (prevPilot !== '' && curPic === prevPilot);
+  if (canSyncPic && uas.pilotInCommand !== nextProfile.pilotBrieferName) {
+    nextUas = { ...nextUas, pilotInCommand: nextProfile.pilotBrieferName };
+    uasChanged = true;
+  }
+
+  const curFaa = nextUas.faaRegNo.trim();
+  const canSyncFaa =
+    prevProfile === null
+      ? !curFaa && nextFaa !== ''
+      : (!curFaa && nextFaa !== '') || (prevFaa !== '' && curFaa === prevFaa);
+  if (canSyncFaa && nextUas.faaRegNo !== nextProfile.faaRegNo) {
+    nextUas = { ...nextUas, faaRegNo: nextProfile.faaRegNo };
+    uasChanged = true;
+  }
+
+  let nextBrief = brief;
+  let briefChanged = false;
+
+  const curBriefer = brief.personGivingBrief.trim();
+  const canSyncBriefer =
+    prevProfile === null
+      ? !curBriefer && nextPilot !== ''
+      : (!curBriefer && nextPilot !== '') || (prevPilot !== '' && curBriefer === prevPilot);
+  if (canSyncBriefer && brief.personGivingBrief !== nextProfile.pilotBrieferName) {
+    nextBrief = { ...brief, personGivingBrief: nextProfile.pilotBrieferName };
+    briefChanged = true;
+  }
+
+  return { brief: nextBrief, uas: nextUas, briefChanged, uasChanged };
+}
+
 function buildInitialState(skipStorage = false): ChecklistStoreSnapshot {
   const savedProfile = skipStorage ? null : readLocalSync<Partial<ProfileSettings>>(STORAGE_KEYS.profile);
   let profile = cloneDefaultProfile();
@@ -314,9 +377,22 @@ function buildInitialState(skipStorage = false): ChecklistStoreSnapshot {
     ? null
     : readLocalSync<SavedChecklistRecord[]>(STORAGE_KEYS.history);
 
-  const brief = savedBrief ?? createDefaultJobBrief(profile, device);
-  const uas = savedUas ?? createDefaultUasPreflight(profile, device);
+  const initialBrief = savedBrief ?? createDefaultJobBrief(profile, device);
+  const initialUas = savedUas
+    ? migrateSavedUasDraft(savedUas)
+    : createDefaultUasPreflight(profile, device);
+
+  const synced = syncRememberedProfileToDrafts(null, profile, initialBrief, initialUas);
+  const brief = synced.brief;
+  const uas = synced.uas;
   const history = Array.isArray(savedHistory) ? savedHistory : [];
+
+  if (!skipStorage && savedUas) {
+    persistValue(STORAGE_KEYS.uasDraft, uas);
+  }
+  if (!skipStorage && savedBrief && synced.briefChanged) {
+    persistValue(STORAGE_KEYS.briefDraft, brief);
+  }
 
   return {
     activeTab: 'brief',
@@ -402,12 +478,25 @@ async function hydrateFromPreferences(): Promise<void> {
       let nextUas = prev.uas;
       if (uasRes.value) {
         try {
-          nextUas = JSON.parse(uasRes.value) as UasPreflightData;
+          nextUas = migrateSavedUasDraft(JSON.parse(uasRes.value) as UasPreflightData);
         } catch {
           // keep prev
         }
       } else if (profRes.value) {
         nextUas = createDefaultUasPreflight(nextProfile, nextDevice);
+      } else {
+        nextUas = migrateSavedUasDraft(nextUas);
+      }
+
+      const synced = syncRememberedProfileToDrafts(null, nextProfile, nextBrief, nextUas);
+      nextBrief = synced.brief;
+      nextUas = synced.uas;
+
+      if (uasRes.value) {
+        persistValue(STORAGE_KEYS.uasDraft, nextUas);
+      }
+      if (briefRes.value && synced.briefChanged) {
+        persistValue(STORAGE_KEYS.briefDraft, nextBrief);
       }
 
       let nextHistory = prev.history;
@@ -488,9 +577,25 @@ function updateProfile(
         ? updater(prev.profile)
         : mergeProfile(prev.profile, updater);
     persistValue(STORAGE_KEYS.profile, nextProfile);
+
+    const synced = syncRememberedProfileToDrafts(
+      prev.profile,
+      nextProfile,
+      prev.brief,
+      prev.uas,
+    );
+    if (synced.briefChanged) {
+      persistValue(STORAGE_KEYS.briefDraft, synced.brief);
+    }
+    if (synced.uasChanged) {
+      persistValue(STORAGE_KEYS.uasDraft, synced.uas);
+    }
+
     return {
       ...prev,
       profile: nextProfile,
+      brief: synced.brief,
+      uas: synced.uas,
     };
   });
 }
@@ -926,7 +1031,9 @@ function reopenSavedRecord(id: string): SavedChecklistRecord | null {
       };
     });
   } else {
-    const cloned = JSON.parse(JSON.stringify(found.data)) as UasPreflightData;
+    const cloned = migrateSavedUasDraft(
+      JSON.parse(JSON.stringify(found.data)) as UasPreflightData,
+    );
     setState((prev) => {
       persistValue(STORAGE_KEYS.uasDraft, cloned);
       return {
@@ -971,7 +1078,7 @@ function duplicateSavedUas(id: string): UasPreflightData | null {
   const time12 = formatLocalTime12();
   const loc = state.device.locationLabel.trim();
   const locTime = loc ? `${loc} — ${time12}` : time12;
-  const sanitized = sanitizeUasForDuplicate(found.data, today, locTime);
+  const sanitized = migrateSavedUasDraft(sanitizeUasForDuplicate(found.data, today, locTime));
 
   setState((prev) => {
     persistValue(STORAGE_KEYS.uasDraft, sanitized);

@@ -139,14 +139,14 @@ function formatWeatherSnapshotDefaults(weather: WeatherSnapshot): {
 
 export function createDefaultUasRows(): UasChecklistRow[] {
   return [
-    // Pre-Start Checklist (exact 18 rows: 1a, 1b, 2..17)
+    // Pre-Start Checklist (exact 18 verbatim Pre-Flight_Checklist_Final_rev3 rows: 1a, 1b, 2..17)
     {
       id: 'pre-1a',
       section: 'preStart',
       no: '1a',
       item: 'Flight Plan',
       acceptableCondition:
-        'Reviewed and approved by Flight Operations Manager / PIC. Plan reviewed/approved by:',
+        'Completed and attached. Planned routes must consider FAA rules related to traffic, pedestrians, and residents. Plan reviewed / approved by:',
       status: 'PENDING',
       allowNa: false,
     },
@@ -156,7 +156,7 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       no: '1b',
       item: 'Airspace',
       acceptableCondition:
-        'Check airspace class, TFRs, NOTAMs, and LAANC/COA authorization; airspace map attached.',
+        'Unrestricted airspace or flight authorized. Potential obstructions and air traffic near intended flight path. Identify in notes below.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -166,7 +166,7 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       no: '2',
       item: 'Weather',
       acceptableCondition:
-        'Visibility >= 3 mi; 500 ft below clouds, 2,000 ft horizontal (14 CFR §107.51(d)). Wind < 15 mph forecast; no precip.',
+        'Visibility >=3 miles / 500 ft below clouds (2,000 ft horiz., 14 CFR §107.51(d)), Wind <=20mph, No Precipitation. Wind forecast for <15 mph.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -174,9 +174,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-3',
       section: 'preStart',
       no: '3',
-      item: 'Area Hazards',
-      acceptableCondition:
-        'Overhead wires, trees, towers, people, vehicles, wildlife, and emergency landing zones identified.',
+      item: 'SUAS Airframe/Props',
+      acceptableCondition: 'No structural defects visible.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -184,19 +183,18 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-4',
       section: 'preStart',
       no: '4',
-      item: 'Site Notification',
+      item: 'SUAS Battery',
       acceptableCondition:
-        'Client, site superintendent, and/or property owner notified of UAS operations.',
+        'Fully charged and sufficient number of batteries for flight. Return to home >25%',
       status: 'PENDING',
-      allowNa: true,
+      allowNa: false,
     },
     {
       id: 'pre-5',
       section: 'preStart',
       no: '5',
-      item: 'Crew Briefing',
-      acceptableCondition:
-        'PIC, Visual Observer (VO), and crew briefed on mission, roles, comms, and emergency procedures.',
+      item: 'Controller',
+      acceptableCondition: 'Battery Fully charged or >75%',
       status: 'PENDING',
       allowNa: false,
     },
@@ -204,9 +202,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-6',
       section: 'preStart',
       no: '6',
-      item: 'Airframe Inspection',
-      acceptableCondition:
-        'Frame, arms, landing gear, screws, and fasteners secure; no cracks or damage.',
+      item: 'Memory Card',
+      acceptableCondition: 'Installed, sufficient memory for flight',
       status: 'PENDING',
       allowNa: false,
     },
@@ -214,19 +211,19 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-7',
       section: 'preStart',
       no: '7',
-      item: 'Propellers & Motors',
+      item: 'Observer',
       acceptableCondition:
-        'Props secure, free of nicks/cracks; motors spin freely without grinding or play.',
+        'Briefed on flight plan, path, obstructions, potential traffic, and test communication with pilot in command.',
       status: 'PENDING',
-      allowNa: false,
+      allowNa: true,
     },
     {
       id: 'pre-8',
       section: 'preStart',
       no: '8',
-      item: 'Remote ID / Tracking',
+      item: 'Remote ID',
       acceptableCondition:
-        'Standard Built-In Remote ID active OR external Broadcast Module (e.g. Dronetag) charged & transmitting.',
+        'Attach external remote ID beacon if necessary and turn it on. If drone has built in Remote ID continue onto next step. Check to make sure it has sufficient battery. Launch Dronetag app on mobile device and verify beacon is responding location.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -234,9 +231,9 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-9',
       section: 'preStart',
       no: '9',
-      item: 'Camera / Gimbal / Sensor',
+      item: 'Camera/Gimbal/Sensor',
       acceptableCondition:
-        'Payload secure, gimbal cover removed, lens clean, backup lanyard attached & pressure/rotation tested.',
+        'Secured if removable - approved backup lanyard(s) attached and locked confirmed by 2nd pilot or observer. Pressure and rotation test applied to attachment - Approved by:',
       status: 'PENDING',
       allowNa: true,
     },
@@ -244,9 +241,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-10',
       section: 'preStart',
       no: '10',
-      item: 'Batteries (Aircraft & RC)',
-      acceptableCondition:
-        'Fully charged, seated/locked securely, no swelling/damage; spares ready.',
+      item: 'SUAS Status Lights',
+      acceptableCondition: 'Flashing GREEN, Strobe light on if applicable.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -254,29 +250,27 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-11',
       section: 'preStart',
       no: '11',
-      item: 'SD Cards / Storage',
-      acceptableCondition:
-        'Formatted memory cards installed with sufficient free space in aircraft and controller.',
+      item: 'Camera Check',
+      acceptableCondition: 'FPV camera view normal (if applicable)',
       status: 'PENDING',
-      allowNa: false,
+      allowNa: true,
     },
     {
       id: 'pre-12',
       section: 'preStart',
       no: '12',
-      item: 'Controller / Ground Station',
-      acceptableCondition:
-        'Antennas oriented properly, tablet/device charged, flight app updated, telemetry link ready.',
+      item: 'Compass Calibration',
+      acceptableCondition: 'Calibrated for current location (if applicable)',
       status: 'PENDING',
-      allowNa: false,
+      allowNa: true,
     },
     {
       id: 'pre-13',
       section: 'preStart',
       no: '13',
-      item: 'GPS / Compass / IMU',
+      item: 'Flight Limits Set',
       acceptableCondition:
-        'Strong GPS satellite lock, home point recorded, compass calibrated / no magnetic interference.',
+        'AGL < 400 feet, Horizontal line of sight < 2,640 feet w/o observer',
       status: 'PENDING',
       allowNa: false,
     },
@@ -284,9 +278,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-14',
       section: 'preStart',
       no: '14',
-      item: 'Flight Return Home (RTH)',
-      acceptableCondition:
-        'RTH altitude set safely above tallest nearby obstacle; failsafe behavior verified.',
+      item: 'Flight Return Home',
+      acceptableCondition: 'Set return to home altitude',
       status: 'PENDING',
       allowNa: false,
     },
@@ -296,7 +289,7 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       no: '15',
       item: 'Flight Mode',
       acceptableCondition:
-        'Verify flight control app & mode (DJI Pilot / DJI Go / eMotion / Litchi / FreeFlight / Other).',
+        'DJI Pilot, DJI Go, eMotion, Litchi, FreeFlight, or Other',
       status: 'PENDING',
       allowNa: false,
     },
@@ -306,7 +299,7 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       no: '16',
       item: 'Take-Off Location',
       acceptableCondition:
-        'Flat, clear launch pad; >= 25 ft radius (Rotary Wing) or >= 100 ft radius (Fixed Wing) clear of non-participants.',
+        'Clear for > 100 ft radius - Fixed Wing | Clear for > 25 ft radius - Rotary Wing',
       status: 'PENDING',
       allowNa: false,
     },
@@ -314,21 +307,20 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'pre-17',
       section: 'preStart',
       no: '17',
-      item: 'Final Pre-Start Check',
-      acceptableCondition:
-        'All loose gear secured, VO in position, airspace clear of manned aircraft.',
+      item: 'Landing Gear',
+      acceptableCondition: 'Sturdy not loose',
       status: 'PENDING',
       allowNa: false,
     },
 
-    // Motor Start / Flight Checklist (exact 6 rows: 1..6)
+    // Motor Start / Flight Checklist (exact 6 verbatim Pre-Flight_Checklist_Final_rev3 rows: 1..6)
     {
       id: 'motor-1',
       section: 'motorStart',
       no: '1',
-      item: 'Power On Sequence',
+      item: 'SUAS Motor Start',
       acceptableCondition:
-        'Controller on first, then aircraft; verify link, battery levels, and no app warnings.',
+        'Motors start and run at idle, no abnormal noise or apparent issues',
       status: 'PENDING',
       allowNa: false,
     },
@@ -336,9 +328,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'motor-2',
       section: 'motorStart',
       no: '2',
-      item: 'Clear Area / Announce',
-      acceptableCondition:
-        'Visually scan area and sky; announce "Clear Props / Launching" to crew.',
+      item: 'Home Point',
+      acceptableCondition: 'Home Point Set',
       status: 'PENDING',
       allowNa: false,
     },
@@ -346,9 +337,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'motor-3',
       section: 'motorStart',
       no: '3',
-      item: 'Motor Start & Idle',
-      acceptableCondition:
-        'Start motors; confirm smooth idle, no unusual vibration or motor errors.',
+      item: 'Hover Check',
+      acceptableCondition: 'Flight and Camera Gimbal control responses normal',
       status: 'PENDING',
       allowNa: false,
     },
@@ -356,9 +346,8 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'motor-4',
       section: 'motorStart',
       no: '4',
-      item: 'Hover & Control Check',
-      acceptableCondition:
-        'Hover at 10–15 ft for 15–30 sec; verify pitch, roll, yaw, throttle, and telemetry stability.',
+      item: 'Flight Telemetry',
+      acceptableCondition: 'Telemetry normal - Battery, AGL, Distance, etc.',
       status: 'PENDING',
       allowNa: false,
     },
@@ -366,9 +355,9 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'motor-5',
       section: 'motorStart',
       no: '5',
-      item: 'Sensor / Payload Check',
+      item: 'Air Traffic',
       acceptableCondition:
-        'Verify live video feed, camera/LiDAR trigger, and recording/capture status.',
+        "Observe and avoid air traffic including planes, other UAV's, helicopters, crop dusters, avian life, etc.",
       status: 'PENDING',
       allowNa: false,
     },
@@ -376,13 +365,56 @@ export function createDefaultUasRows(): UasChecklistRow[] {
       id: 'motor-6',
       section: 'motorStart',
       no: '6',
-      item: 'Proceed with Mission',
+      item: 'Ground Obstructions',
       acceptableCondition:
-        'Maintain VLOS, monitor battery/wind/manned traffic continuously; land with >= 25% reserve.',
+        'Follow plan to avoid antennae, ground features, trees, water towers, utility towers and poles, etc.',
       status: 'PENDING',
       allowNa: false,
     },
   ];
+}
+
+const VALID_DRONE_STATUSES = new Set<UasChecklistRow['status']>([
+  'PENDING',
+  'PASS',
+  'STOP',
+  'NA',
+]);
+
+export function migrateUasRowsToRev3(
+  existingRows?: UasChecklistRow[],
+): UasChecklistRow[] {
+  const canonical = createDefaultUasRows();
+  if (!Array.isArray(existingRows) || existingRows.length === 0) {
+    return canonical;
+  }
+
+  const byId = new Map<string, UasChecklistRow>();
+  const bySectionNo = new Map<string, UasChecklistRow>();
+  for (const row of existingRows) {
+    if (!row || typeof row !== 'object') continue;
+    if (typeof row.id === 'string' && row.id) {
+      byId.set(row.id, row);
+    }
+    if (row.section && row.no) {
+      bySectionNo.set(`${row.section}:${row.no}`, row);
+    }
+  }
+
+  return canonical.map((rev3Row) => {
+    const matched =
+      byId.get(rev3Row.id) ??
+      bySectionNo.get(`${rev3Row.section}:${rev3Row.no}`);
+    if (!matched || !VALID_DRONE_STATUSES.has(matched.status)) {
+      return rev3Row;
+    }
+    const nextStatus =
+      matched.status === 'NA' && !rev3Row.allowNa ? 'PENDING' : matched.status;
+    return {
+      ...rev3Row,
+      status: nextStatus,
+    };
+  });
 }
 
 export function createDefaultUasPreflight(
@@ -485,10 +517,10 @@ export function sanitizeUasForDuplicate(
   todayYmd: string,
   locationTime: string,
 ): UasPreflightData {
-  const resetRows =
-    source.rows && source.rows.length === 24
-      ? source.rows.map((row) => ({ ...row, status: 'PENDING' as const }))
-      : createDefaultUasRows();
+  const resetRows = migrateUasRowsToRev3(source.rows).map((row) => ({
+    ...row,
+    status: 'PENDING' as const,
+  }));
 
   return {
     ...source,

@@ -529,6 +529,18 @@ export const UasPreflightTab: React.FC = () => {
       );
     }
 
+    // Row 10: SUAS Status Lights — surface §107.29 twilight strobe reminder when active
+    if (row.no === '10' && weatherEval.twilightAlert) {
+      return (
+        <div className="mt-2.5 pt-2.5 border-t border-slate-200">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500 bg-amber-50 text-amber-950 text-xs font-bold">
+            <MoonStar className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>Strobe ON required (14 CFR §107.29 civil twilight / night)</span>
+          </span>
+        </div>
+      );
+    }
+
     // Row 14: RTH Altitude (ft)
     if (row.no === '14') {
       return (
@@ -621,8 +633,8 @@ export const UasPreflightTab: React.FC = () => {
             <MapPin className="w-4 h-4 shrink-0" />
             <span>
               {isFixedWing
-                ? '>= 100 ft radius — Fixed Wing'
-                : '>= 25 ft radius — Rotary Wing'}
+                ? 'Clear for > 100 ft radius — Fixed Wing'
+                : 'Clear for > 25 ft radius — Rotary Wing'}
             </span>
           </span>
         </div>
@@ -1198,8 +1210,8 @@ export const UasPreflightTab: React.FC = () => {
             Motor Start / Flight Checklist (1–6)
           </h3>
           <p className="text-xs text-slate-200 mt-0.5">
-            Complete power-on, launch announcement, idle, hover, and payload
-            checks prior to mission launch.
+            Verify motor start, home point, hover/gimbal response, telemetry,
+            air traffic, and ground obstructions.
           </p>
         </div>
         <div className="p-3 space-y-2.5">

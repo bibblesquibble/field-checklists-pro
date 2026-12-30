@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { formatLocalTimestamp, getLocalDateYmd } from '../services/locationWeather';
+import { formatLocalTimestamp, formatUsDate, getLocalDateYmd } from '../services/locationWeather';
 import { generateJobBriefPdf, generateUasPreflightPdf } from '../services/pdfGenerator';
 import { useChecklistStore } from '../store/useChecklistStore';
 import type { SavedChecklistRecord } from '../types/fieldChecklists';
@@ -281,7 +281,7 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ open, onClose }) => 
                           {isBrief ? 'Job Brief' : 'Drone Pre-Flight'}
                         </span>
                         <span className="text-xs font-semibold text-slate-600">
-                          {record.data.date}
+                          {formatUsDate(record.data.date)}
                         </span>
                         <span className="text-[11px] text-slate-500">Saved {savedDateStr}</span>
                       </div>
