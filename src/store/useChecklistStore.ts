@@ -51,6 +51,7 @@ const STORAGE_KEYS = {
 } as const;
 
 export type RecentHistoryKey =
+  | 'recentJobNumbers'
   | 'recentWorkOrders'
   | 'recentTasks'
   | 'recentLocations'
@@ -85,6 +86,10 @@ export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
   crewRoster: [],
   supervisors: [],
   droneFleet: DEFAULT_DRONE_FLEET.map((d) => ({ ...d })),
+  recentJobNumbers: [],
+  filenameDateFormat: 'MMDDYYYY',
+  filenameSeparator: '-',
+  filenameUppercase: true,
   recentWorkOrders: [],
   recentTasks: [],
   recentLocations: [],
@@ -130,6 +135,10 @@ function cloneDefaultProfile(): ProfileSettings {
     crewRoster: [],
     supervisors: [],
     droneFleet: DEFAULT_DRONE_FLEET.map((d) => ({ ...d })),
+    recentJobNumbers: [],
+    filenameDateFormat: 'MMDDYYYY',
+    filenameSeparator: '-',
+    filenameUppercase: true,
     recentWorkOrders: [],
     recentTasks: [],
     recentLocations: [],
@@ -201,6 +210,23 @@ function mergeProfile(
       Array.isArray(incoming.droneFleet) && incoming.droneFleet.length > 0
         ? incoming.droneFleet
         : base.droneFleet,
+    recentJobNumbers: Array.isArray(incoming.recentJobNumbers)
+      ? incoming.recentJobNumbers
+      : base.recentJobNumbers ?? [],
+    filenameDateFormat:
+      incoming.filenameDateFormat === 'YYYY-MM-DD' ||
+      incoming.filenameDateFormat === 'MM-DD-YYYY' ||
+      incoming.filenameDateFormat === 'MMDDYYYY'
+        ? incoming.filenameDateFormat
+        : base.filenameDateFormat ?? 'MMDDYYYY',
+    filenameSeparator:
+      incoming.filenameSeparator === '_' || incoming.filenameSeparator === '-'
+        ? incoming.filenameSeparator
+        : base.filenameSeparator ?? '-',
+    filenameUppercase:
+      typeof incoming.filenameUppercase === 'boolean'
+        ? incoming.filenameUppercase
+        : base.filenameUppercase ?? true,
     recentWorkOrders: Array.isArray(incoming.recentWorkOrders)
       ? incoming.recentWorkOrders
       : base.recentWorkOrders,
@@ -642,14 +668,14 @@ function rememberRecentValue(field: RecentHistoryKey, value: string): void {
   if (!cleaned) return;
   updateProfile((prev) => ({
     ...prev,
-    [field]: pushRecent(prev[field], cleaned),
+    [field]: pushRecent(prev[field] ?? [], cleaned),
   }));
 }
 
 function saveCurrentBrief(): SavedBriefRecord {
   const current = state;
   const labelParts = [
-    current.brief.taskNo || current.brief.workOrderNo,
+    current.brief.jobNumber || current.brief.taskNo || current.brief.workOrderNo,
     current.brief.jobLocation || current.brief.jobDescription,
   ].filter((p) => Boolean(p && p.trim()));
 
@@ -667,6 +693,7 @@ function saveCurrentBrief(): SavedBriefRecord {
     const nextProfile: ProfileSettings = {
       ...prev.profile,
       pilotBrieferName: prev.brief.personGivingBrief.trim() || prev.profile.pilotBrieferName,
+      recentJobNumbers: pushRecent(prev.profile.recentJobNumbers ?? [], prev.brief.jobNumber ?? ''),
       recentWorkOrders: pushRecent(prev.profile.recentWorkOrders, prev.brief.workOrderNo),
       recentTasks: pushRecent(prev.profile.recentTasks, prev.brief.taskNo),
       recentLocations: pushRecent(prev.profile.recentLocations, prev.brief.jobLocation),
@@ -693,7 +720,11 @@ function saveCurrentUas(): SavedUasRecord {
     current.uas.uasModel === 'Other' && current.uas.uasModelOther.trim()
       ? current.uas.uasModelOther.trim()
       : current.uas.uasModel;
-  const labelParts = [current.uas.projectNoDesc, modelLabel].filter((p) => Boolean(p && p.trim()));
+  const labelParts = [
+    current.uas.jobNumber,
+    current.uas.projectNoDesc,
+    modelLabel,
+  ].filter((p) => Boolean(p && p.trim()));
 
   const record: SavedUasRecord = {
     id: makeId('uas'),
@@ -717,6 +748,7 @@ function saveCurrentUas(): SavedUasRecord {
       pilotBrieferName: prev.uas.pilotInCommand.trim() || prev.profile.pilotBrieferName,
       faaRegNo: prev.uas.faaRegNo.trim() || prev.profile.faaRegNo,
       defaultVoName: prev.uas.observer.trim() || prev.profile.defaultVoName,
+      recentJobNumbers: pushRecent(prev.profile.recentJobNumbers ?? [], prev.uas.jobNumber ?? ''),
       recentProjects: pushRecent(prev.profile.recentProjects, prev.uas.projectNoDesc),
     };
     persistValue(STORAGE_KEYS.history, nextHistory);
@@ -1055,7 +1087,10 @@ function duplicateSavedBrief(id: string): JobBriefingData | null {
   if (!found) return null;
 
   const today = getLocalDateYmd();
-  const sanitized = sanitizeBriefForDuplicate(found.data, today);
+  const sanitized: JobBriefingData = {
+    ...sanitizeBriefForDuplicate(found.data, today),
+    jobNumber: found.data.jobNumber ?? '',
+  };
   setState((prev) => {
     persistValue(STORAGE_KEYS.briefDraft, sanitized);
     return {
@@ -1078,7 +1113,10 @@ function duplicateSavedUas(id: string): UasPreflightData | null {
   const time12 = formatLocalTime12();
   const loc = state.device.locationLabel.trim();
   const locTime = loc ? `${loc} — ${time12}` : time12;
-  const sanitized = migrateSavedUasDraft(sanitizeUasForDuplicate(found.data, today, locTime));
+  const sanitized: UasPreflightData = {
+    ...migrateSavedUasDraft(sanitizeUasForDuplicate(found.data, today, locTime)),
+    jobNumber: found.data.jobNumber ?? '',
+  };
 
   setState((prev) => {
     persistValue(STORAGE_KEYS.uasDraft, sanitized);

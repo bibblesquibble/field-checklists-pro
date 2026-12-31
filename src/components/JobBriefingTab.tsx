@@ -23,6 +23,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  buildBriefFilename,
   canFinalizeBrief,
   getBriefRedStopRows,
   isBriefRedStopActive,
@@ -254,6 +255,7 @@ export function JobBriefingTab() {
     isLoadingWeather,
     updateBrief,
     addSupervisor,
+    rememberRecentValue,
     saveCurrentBrief,
     resetBrief,
     refreshDeviceLocation,
@@ -281,6 +283,10 @@ export function JobBriefingTab() {
   const redStopActive = useMemo(() => isBriefRedStopActive(brief), [brief]);
   const redStopRows = useMemo(() => getBriefRedStopRows(brief), [brief]);
   const finalizeAllowed = useMemo(() => canFinalizeBrief(brief), [brief]);
+  const pdfFilenamePreview = useMemo(
+    () => buildBriefFilename(brief, profile),
+    [brief, profile]
+  );
 
   const emergencyPhone = profile.template.briefEmergencyPhone.trim() || '9-1-1';
   const dispatchPhone = profile.template.briefDispatchPhone.trim();
@@ -646,6 +652,9 @@ export function JobBriefingTab() {
       return;
     }
     const stampedAt = formatLocalTimestamp();
+    if (brief.jobNumber?.trim()) {
+      rememberRecentValue('recentJobNumbers', brief.jobNumber.trim());
+    }
     updateBrief((prev) => ({
       ...prev,
       finalized: true,
@@ -655,11 +664,21 @@ export function JobBriefingTab() {
     setStatusBanner(`Job Briefing finalized and saved (${stampedAt}).`);
   };
 
+  const handleSaveBrief = () => {
+    if (brief.jobNumber?.trim()) {
+      rememberRecentValue('recentJobNumbers', brief.jobNumber.trim());
+    }
+    saveCurrentBrief();
+  };
+
   const handleExportPdf = async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const res = await generateJobBriefPdf(brief, profile.template);
+      if (brief.jobNumber?.trim()) {
+        rememberRecentValue('recentJobNumbers', brief.jobNumber.trim());
+      }
+      const res = await generateJobBriefPdf(brief, profile.template, profile);
       setStatusBanner(`Exported ${res.filename} (${res.pageCount} pages).`);
     } catch (err) {
       setStatusBanner(
@@ -926,58 +945,81 @@ export function JobBriefingTab() {
         </h2>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {/* Work Order # */}
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
-              Work Order #
-            </span>
-            <input
-              type="text"
-              list="fcp-recent-work-orders"
-              value={brief.workOrderNo}
-              onChange={(e) => updateBrief((p) => ({ ...p, workOrderNo: e.target.value }))}
-              placeholder="WO #"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
-            />
-            <datalist id="fcp-recent-work-orders">
-              {profile.recentWorkOrders.map((v) => (
-                <option key={v} value={v} />
-              ))}
-            </datalist>
-          </label>
+          {/* Top 4 compact identifiers: Job # (File Name), Work Order #, Task #, Date */}
+          <div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2 lg:col-span-3 lg:grid-cols-4">
+            {/* Job # (File Name) */}
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                Job # (File Name)
+              </span>
+              <input
+                type="text"
+                list="fcp-recent-job-numbers"
+                value={brief.jobNumber ?? ''}
+                onChange={(e) => updateBrief((p) => ({ ...p, jobNumber: e.target.value }))}
+                placeholder="e.g. 2600357.430"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+              />
+              <datalist id="fcp-recent-job-numbers">
+                {(profile.recentJobNumbers ?? []).map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            </label>
 
-          {/* Task # */}
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
-              Task #
-            </span>
-            <input
-              type="text"
-              list="fcp-recent-tasks"
-              value={brief.taskNo}
-              onChange={(e) => updateBrief((p) => ({ ...p, taskNo: e.target.value }))}
-              placeholder="Task / Project #"
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
-            />
-            <datalist id="fcp-recent-tasks">
-              {profile.recentTasks.map((v) => (
-                <option key={v} value={v} />
-              ))}
-            </datalist>
-          </label>
+            {/* Work Order # */}
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                Work Order #
+              </span>
+              <input
+                type="text"
+                list="fcp-recent-work-orders"
+                value={brief.workOrderNo}
+                onChange={(e) => updateBrief((p) => ({ ...p, workOrderNo: e.target.value }))}
+                placeholder="WO #"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+              />
+              <datalist id="fcp-recent-work-orders">
+                {profile.recentWorkOrders.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            </label>
 
-          {/* Date */}
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
-              Date
-            </span>
-            <input
-              type="date"
-              value={brief.date}
-              onChange={(e) => updateBrief((p) => ({ ...p, date: e.target.value }))}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
-            />
-          </label>
+            {/* Task # */}
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                Task #
+              </span>
+              <input
+                type="text"
+                list="fcp-recent-tasks"
+                value={brief.taskNo}
+                onChange={(e) => updateBrief((p) => ({ ...p, taskNo: e.target.value }))}
+                placeholder="Task / Project #"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+              />
+              <datalist id="fcp-recent-tasks">
+                {profile.recentTasks.map((v) => (
+                  <option key={v} value={v} />
+                ))}
+              </datalist>
+            </label>
+
+            {/* Date */}
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold uppercase tracking-wide text-slate-600">
+                Date
+              </span>
+              <input
+                type="date"
+                value={brief.date}
+                onChange={(e) => updateBrief((p) => ({ ...p, date: e.target.value }))}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+              />
+            </label>
+          </div>
 
           {/* Job Location + GPS Refresh */}
           <div className="sm:col-span-2 lg:col-span-3">
@@ -2688,7 +2730,22 @@ export function JobBriefingTab() {
       )}
 
       {/* 15. Bottom Action Bar */}
-      <section className="fcp-card p-3.5">
+      <section className="fcp-card space-y-2.5 p-3.5">
+        <div
+          data-testid="brief-filename-preview"
+          className="flex min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700"
+        >
+          <span className="shrink-0 font-bold uppercase tracking-wide text-slate-500">
+            Save as:
+          </span>
+          <span
+            className="min-w-0 truncate font-mono font-bold text-[#0f1f38]"
+            title={pdfFilenamePreview}
+          >
+            {pdfFilenamePreview}
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
           <button
             type="button"
@@ -2712,9 +2769,7 @@ export function JobBriefingTab() {
 
           <button
             type="button"
-            onClick={() => {
-              saveCurrentBrief();
-            }}
+            onClick={handleSaveBrief}
             className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-[#0f1f38] px-4 text-sm font-extrabold text-white shadow-sm hover:bg-[#162c4e]"
           >
             <Save className="h-4 w-4 shrink-0" />

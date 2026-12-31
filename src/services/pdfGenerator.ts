@@ -9,6 +9,7 @@ import {
   type DroneCheckStatus,
   type FlightModeOption,
   type JobBriefingData,
+  type ProfileSettings,
   type QualityReviewBlock,
   type RiskLevel,
   type RiskRowState,
@@ -1813,6 +1814,16 @@ export function buildUasPreflightPdfDoc(
   const resolvedLocationTime = `${cleanPdfText(uas.locationTime, false)}${
     uas.airspaceAttachedNoted ? ' <<Airspace map noted attached>>' : ''
   }`.trim();
+  const uasJobNo = cleanPdfText(uas.jobNumber, false);
+  const uasProjDesc = cleanPdfText(uas.projectNoDesc, false);
+  let resolvedProjectNoDesc = uasProjDesc;
+  if (uasJobNo) {
+    if (!uasProjDesc) {
+      resolvedProjectNoDesc = uasJobNo;
+    } else if (!uasProjDesc.toLowerCase().startsWith(uasJobNo.toLowerCase())) {
+      resolvedProjectNoDesc = `${uasJobNo} - ${uasProjDesc}`;
+    }
+  }
 
   drawLabeledField(doc, MARGIN, metaY, metaHalfW, metaRowH, 'Pilot in Command:', uas.pilotInCommand);
   drawLabeledField(doc, metaRightX, metaY, metaHalfW, metaRowH, 'Date:', formatPdfDate(uas.date));
@@ -1863,7 +1874,7 @@ export function buildUasPreflightPdfDoc(
     metaHalfW,
     metaRowH,
     'Project No/Desc:',
-    uas.projectNoDesc
+    resolvedProjectNoDesc
   );
   drawLabeledField(
     doc,
@@ -2229,10 +2240,11 @@ async function deliverPdfFile(
 
 export async function generateJobBriefPdf(
   brief: JobBriefingData,
-  template: TemplateConfig
+  template: TemplateConfig,
+  profile?: Partial<ProfileSettings>
 ): Promise<{ filename: string; pageCount: number; bytes: Uint8Array }> {
   const doc = buildJobBriefPdfDoc(brief, template);
-  const filename = buildBriefFilename(brief);
+  const filename = buildBriefFilename(brief, profile);
   const pageCount = doc.getNumberOfPages();
   const bytes = exportPdfBytesOnly(doc);
   await deliverPdfFile(filename, bytes, 'Field Job Briefing PDF');
@@ -2241,10 +2253,11 @@ export async function generateJobBriefPdf(
 
 export async function generateUasPreflightPdf(
   uas: UasPreflightData,
-  template: TemplateConfig
+  template: TemplateConfig,
+  profile?: Partial<ProfileSettings>
 ): Promise<{ filename: string; pageCount: number; bytes: Uint8Array }> {
   const doc = buildUasPreflightPdfDoc(uas, template);
-  const filename = buildUasFilename(uas);
+  const filename = buildUasFilename(uas, profile);
   const pageCount = doc.getNumberOfPages();
   const bytes = exportPdfBytesOnly(doc);
   await deliverPdfFile(filename, bytes, 'UAS Pre-Flight Checklist PDF');

@@ -381,6 +381,7 @@ export function createDefaultJobBrief(
       : [];
 
   return {
+    jobNumber: '',
     workOrderNo: '',
     taskNo: '',
     date: today,
@@ -668,6 +669,7 @@ export function sanitizeBriefForDuplicate(
 ): JobBriefingData {
   return {
     ...source,
+    jobNumber: source.jobNumber ?? '',
     date: todayYmd,
     walkDownComplete: 'PENDING',
     erpVerified: 'PENDING',

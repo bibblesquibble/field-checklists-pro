@@ -9,6 +9,8 @@
   --fcp-bg: #f1f5f9;
   --fcp-border: #cbd5e1;
   --fcp-ink: #0f172a;
+  --fcp-safe-top: env(safe-area-inset-top, 0px);
+  --fcp-safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @layer base {
@@ -69,10 +71,10 @@
   }
 
   .fcp-safe-top {
-    padding-top: env(safe-area-inset-top, 0px);
+    padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
   }
 
   .fcp-safe-bottom {
-    padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
   }
 }

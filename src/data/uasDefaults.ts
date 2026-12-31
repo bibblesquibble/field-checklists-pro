@@ -445,6 +445,7 @@ export function createDefaultUasPreflight(
       };
 
   return {
+    jobNumber: '',
     pilotInCommand: profile?.pilotBrieferName ?? '',
     faaRegNo: profile?.faaRegNo || defaultFleetEntry?.defaultFaaRegNo || '',
     date,
@@ -524,6 +525,7 @@ export function sanitizeUasForDuplicate(
 
   return {
     ...source,
+    jobNumber: source.jobNumber ?? '',
     date: todayYmd,
     locationTime,
     rows: resetRows,

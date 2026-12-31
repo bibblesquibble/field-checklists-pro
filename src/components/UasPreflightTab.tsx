@@ -27,12 +27,13 @@ import {
 import { formatUasWeatherFields } from '../services/locationWeather';
 import { generateUasPreflightPdf } from '../services/pdfGenerator';
 import { useChecklistStore } from '../store/useChecklistStore';
-import type {
-  AircraftOption,
-  DroneCheckStatus,
-  FlightModeOption,
-  MissionPurposeOption,
-  UasChecklistRow,
+import {
+  buildUasFilename,
+  type AircraftOption,
+  type DroneCheckStatus,
+  type FlightModeOption,
+  type MissionPurposeOption,
+  type UasChecklistRow,
 } from '../types/fieldChecklists';
 import { AirspaceDrawer } from './AirspaceDrawer';
 
@@ -58,6 +59,11 @@ export const UasPreflightTab: React.FC = () => {
 
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [forceCustomObserver, setForceCustomObserver] = useState(false);
+
+  const previewFilename = useMemo(
+    () => buildUasFilename(uas, profile),
+    [uas, profile],
+  );
 
   const preStartRows = useMemo(
     () => uas.rows.filter((row) => row.section === 'preStart'),
@@ -207,6 +213,9 @@ export const UasPreflightTab: React.FC = () => {
   };
 
   const handleSavePreFlight = () => {
+    if (uas.jobNumber?.trim()) {
+      rememberRecentValue('recentJobNumbers', uas.jobNumber);
+    }
     saveCurrentUas();
   };
 
@@ -214,7 +223,14 @@ export const UasPreflightTab: React.FC = () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
     try {
-      const result = await generateUasPreflightPdf(uas, profile.template);
+      if (uas.jobNumber?.trim()) {
+        rememberRecentValue('recentJobNumbers', uas.jobNumber);
+      }
+      const result = await generateUasPreflightPdf(
+        uas,
+        profile.template,
+        profile,
+      );
       setStatusBanner(
         `Exported ${result.filename} (${result.pageCount} page).`,
       );
@@ -991,8 +1007,33 @@ export const UasPreflightTab: React.FC = () => {
             )}
           </div>
 
+          {/* Job # (File Name) */}
+          <label className="block min-w-0">
+            <span className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">
+              Job #
+            </span>
+            <input
+              type="text"
+              list="uas-recent-job-numbers"
+              value={uas.jobNumber ?? ''}
+              onChange={(e) =>
+                updateUas((prev) => ({ ...prev, jobNumber: e.target.value }))
+              }
+              onBlur={(e) =>
+                rememberRecentValue('recentJobNumbers', e.target.value)
+              }
+              placeholder="e.g. 2600357.430"
+              className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-slate-900 font-medium"
+            />
+            <datalist id="uas-recent-job-numbers">
+              {(profile.recentJobNumbers ?? []).map((jobNum) => (
+                <option key={jobNum} value={jobNum} />
+              ))}
+            </datalist>
+          </label>
+
           {/* Project No/Desc */}
-          <label className="block min-w-0 sm:col-span-2">
+          <label className="block min-w-0">
             <span className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">
               Project No/Desc
             </span>
@@ -1299,36 +1340,49 @@ export const UasPreflightTab: React.FC = () => {
       </section>
 
       {/* Bottom Action Bar */}
-      <div className="fcp-card p-3 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-        <button
-          type="button"
-          onClick={handleSavePreFlight}
-          className="flex-1 min-h-[48px] px-4 rounded-xl bg-[#0f1f38] text-white font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-[#162c4e]"
+      <div className="fcp-card p-3 space-y-2.5">
+        <div
+          data-testid="uas-filename-preview"
+          title={previewFilename}
+          className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 min-w-0"
         >
-          <Save className="w-4 h-4 shrink-0" />
-          <span>Save Pre-Flight</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleExportPdf}
-          disabled={isExportingPdf}
-          className="flex-1 min-h-[48px] px-4 rounded-xl bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-emerald-800 disabled:opacity-60"
-        >
-          <FileDown className="w-4 h-4 shrink-0" />
-          <span>
-            {isExportingPdf ? 'Exporting PDF…' : 'Export 1-Page Drone PDF'}
+          <span className="font-bold text-slate-600 shrink-0">Save as:</span>
+          <span className="font-mono font-semibold text-[#0f1f38] truncate min-w-0">
+            {previewFilename}
           </span>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={handleResetChecklist}
-          className="sm:w-auto min-h-[48px] px-4 rounded-xl border-2 border-slate-300 bg-white text-slate-800 font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-slate-50"
-        >
-          <RotateCcw className="w-4 h-4 shrink-0" />
-          <span>New / Reset Checklist</span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleSavePreFlight}
+            className="flex-1 min-h-[48px] px-4 rounded-xl bg-[#0f1f38] text-white font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-[#162c4e]"
+          >
+            <Save className="w-4 h-4 shrink-0" />
+            <span>Save Pre-Flight</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={isExportingPdf}
+            className="flex-1 min-h-[48px] px-4 rounded-xl bg-emerald-700 text-white font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-emerald-800 disabled:opacity-60"
+          >
+            <FileDown className="w-4 h-4 shrink-0" />
+            <span>
+              {isExportingPdf ? 'Exporting PDF…' : 'Export 1-Page Drone PDF'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleResetChecklist}
+            className="sm:w-auto min-h-[48px] px-4 rounded-xl border-2 border-slate-300 bg-white text-slate-800 font-bold text-sm inline-flex items-center justify-center gap-2 hover:bg-slate-50"
+          >
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            <span>New / Reset Checklist</span>
+          </button>
+        </div>
       </div>
     </div>
   );

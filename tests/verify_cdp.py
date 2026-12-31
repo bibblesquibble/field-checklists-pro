@@ -565,6 +565,20 @@ def main() -> int:
             )
             print(f"[PASS] Launch screen shows 2 primary tabs (>=44px): {tab_check}")
 
+            # Verify comfortable TopAppBar top padding (>= 10px breathing room for Android 15/16 status bar)
+            top_pad = cdp.eval_js(
+                """
+                (() => {
+                  const hdr = document.querySelector('header');
+                  if (!hdr) return { ok: false };
+                  const cs = window.getComputedStyle(hdr);
+                  return { ok: true, paddingTop: parseFloat(cs.paddingTop || '0') };
+                })()
+                """
+            )
+            assert top_pad["ok"] and top_pad["paddingTop"] >= 10, f"TopAppBar paddingTop < 10px: {top_pad}"
+            print(f"[PASS] TopAppBar comfortable safe-area top padding: {top_pad['paddingTop']}px")
+
             # Touch target audit on mobile primary controls
             small_targets = cdp.eval_js(
                 """
@@ -749,9 +763,11 @@ def main() -> int:
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                   };
                   const inputs = Array.from(document.querySelectorAll('input'));
+                  const jobIn = inputs.find(i => (i.placeholder || '').includes('2600357.430'));
                   const woIn = inputs.find(i => i.placeholder === 'WO #');
                   const taskIn = inputs.find(i => (i.placeholder || '').includes('Task'));
                   const locIn = inputs.find(i => (i.placeholder || '').includes('Address, intersection'));
+                  if (jobIn) setVal(jobIn, '2600357.430');
                   if (woIn) setVal(woIn, '26-352');
                   if (taskIn) setVal(taskIn, '26-352');
                   if (locIn) setVal(locIn, '320 Marhill Court, Crystal Lake, Illinois');
@@ -805,6 +821,15 @@ def main() -> int:
             )
             time.sleep(0.4)
 
+            # Verify live Job Brief v1.0.2 zero-space ALL-CAPS MMDDYYYY filename preview
+            brief_preview = cdp.eval_js(
+                "document.querySelector('[data-testid=\"brief-filename-preview\"]')?.textContent?.trim() || ''"
+            )
+            assert re.search(r"2600357\.430-JOB_BRIEF-\d{8}-AF\.pdf$", brief_preview), (
+                f"Job Brief filename preview mismatch: {brief_preview!r}"
+            )
+            print(f"[PASS] Live Job Brief filename preview verified: {brief_preview}")
+
             # Export 2-Page Job Brief PDF from Job Brief tab
             cdp.eval_js("window.__CAPTURED_PDFS__ = [];")
             jb_export = cdp.eval_js(
@@ -846,10 +871,19 @@ def main() -> int:
                 """
                 (() => {
                   const inputs = Array.from(document.querySelectorAll('input'));
+                  const setVal = (el, val) => {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
                   const picIn = inputs.find(i => (i.placeholder || '').includes('PIC full name'));
                   const faaIn = inputs.find(i => (i.placeholder || '').includes('FA3'));
+                  const jobIn = inputs.find(i => (i.placeholder || '').includes('2600357.430'));
+                  const projIn = inputs.find(i => (i.placeholder || '').includes('Project number'));
                   const autoFilledPic = picIn ? picIn.value : '';
                   const autoFilledFaa = faaIn ? faaIn.value : '';
+                  if (jobIn) setVal(jobIn, '2600357.430');
+                  if (projIn) setVal(projIn, 'Substation Topo');
 
                   // Check airspace attached checkbox
                   const airCb = inputs.find(i => i.type === 'checkbox');
@@ -907,6 +941,14 @@ def main() -> int:
                 and uas_check["bodyHasGroundObs"]
             ), f"Drone Pre-Flight rev3 parity check failed: {uas_check}"
             print(f"[PASS] Drone Pre-Flight auto-fill, DJI M300 RTK, verbatim rev3 & 600-char notes verified: {uas_check}")
+            uas_preview = cdp.eval_js(
+                "document.querySelector('[data-testid=\"uas-filename-preview\"]')?.textContent?.trim() || ''"
+            )
+            assert re.search(r"2600357\.430-PREFLIGHT_CHECKLIST-\d{8}-AF\.pdf$", uas_preview), (
+                f"Drone Pre-Flight filename preview mismatch: {uas_preview!r}"
+            )
+            print(f"[PASS] Live Drone Pre-Flight filename preview verified: {uas_preview}")
+            assert_no_overflow("Mobile 390x844 — Drone Pre-Flight (with live filename preview)")
             cdp.screenshot(out_dir / "04_mobile_drone_preflight.png")
 
             # Export 1-Page Drone Pre-Flight PDF with 600-char notes

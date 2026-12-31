@@ -19,8 +19,11 @@ export const TopAppBar: React.FC<TopAppBarProps> = ({
   const userDisplay = pilotBrieferName.trim() || defaultInitials.trim();
 
   return (
-    <header className="w-full bg-[#0f1f38] text-white shadow-md border-b border-slate-700/60">
-      <div className="max-w-5xl mx-auto px-3 py-2 flex items-center justify-between gap-2 min-w-0">
+    <header
+      className="w-full bg-[#0f1f38] text-white shadow-md border-b border-slate-700/60"
+      style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
+    >
+      <div className="max-w-5xl mx-auto px-3 pb-2.5 flex items-center justify-between gap-2 min-w-0">
         {/* Brand / Auto-trimmed Company Logo inside solid white rounded badge */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           {template.companyLogoDataUrl ? (

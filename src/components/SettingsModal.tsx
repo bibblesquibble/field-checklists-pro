@@ -13,12 +13,16 @@ import { FLIGHT_MODE_OPTIONS } from '../data/uasDefaults';
 import { getLocalDateYmd } from '../services/locationWeather';
 import { processCompanyLogo } from '../services/logoProcessor';
 import { useChecklistStore } from '../store/useChecklistStore';
-import type {
-  CrewMember,
-  DroneFleetEntry,
-  FlightModeOption,
-  MadTableRow,
-  SupervisorEntry,
+import {
+  buildBriefFilename,
+  buildUasFilename,
+  type CrewMember,
+  type DroneFleetEntry,
+  type FilenameDateFormat,
+  type FilenameSeparator,
+  type FlightModeOption,
+  type MadTableRow,
+  type SupervisorEntry,
 } from '../types/fieldChecklists';
 
 export interface SettingsModalProps {
@@ -53,6 +57,8 @@ function downloadJsonFile(content: string, filename: string): void {
 export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
   const {
     profile,
+    brief,
+    uas,
     updateProfile,
     updateTemplate,
     addSupervisor,
@@ -270,7 +276,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     >
       <div className="bg-white w-full max-w-4xl max-h-[94vh] sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="bg-[#0f1f38] text-white px-4 py-3 flex items-center justify-between gap-3 shrink-0">
+        <div
+          className="bg-[#0f1f38] text-white px-4 pb-3 flex items-center justify-between gap-3 shrink-0"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}
+        >
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-extrabold truncate">
               Setup, Branding &amp; Team Rosters
@@ -350,6 +359,95 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm"
                 />
               </label>
+            </div>
+          </section>
+
+          {/* PDF Filename Format */}
+          <section className="rounded-xl border border-slate-300 bg-slate-50/70 p-3.5 space-y-3">
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#0f1f38]">
+              PDF Filename Format
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">Date Format</span>
+                <select
+                  value={profile.filenameDateFormat ?? 'MMDDYYYY'}
+                  onChange={(e) =>
+                    updateProfile({
+                      filenameDateFormat: e.target.value as FilenameDateFormat,
+                    })
+                  }
+                  aria-label="PDF Filename Date Format"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold"
+                >
+                  <option value="MMDDYYYY">MMDDYYYY (12302026)</option>
+                  <option value="YYYY-MM-DD">YYYY-MM-DD (2026-12-30)</option>
+                  <option value="MM-DD-YYYY">MM-DD-YYYY (12-30-2026)</option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">Separator</span>
+                <select
+                  value={profile.filenameSeparator ?? '-'}
+                  onChange={(e) =>
+                    updateProfile({
+                      filenameSeparator: e.target.value as FilenameSeparator,
+                    })
+                  }
+                  aria-label="PDF Filename Separator"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm font-semibold"
+                >
+                  <option value="-">- (Dash, No Spaces)</option>
+                  <option value="_">_ (Underscore, No Spaces)</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="flex items-center gap-2.5 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={profile.filenameUppercase !== false}
+                onChange={(e) => updateProfile({ filenameUppercase: e.target.checked })}
+                className="w-5 h-5 accent-[#0f1f38] shrink-0"
+              />
+              <span className="text-sm font-bold text-slate-900">
+                Uppercase Filename (ALL-CAPS stem, zero spaces)
+              </span>
+            </label>
+
+            <div className="rounded-lg border border-slate-300 bg-white px-3 py-2 space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Live Filename Preview
+              </div>
+              <div className="text-xs font-mono font-bold text-[#0f1f38] truncate">
+                {buildBriefFilename(
+                  {
+                    ...brief,
+                    jobNumber: brief.jobNumber?.trim() || '2600357.430',
+                    personGivingBrief:
+                      brief.personGivingBrief.trim() ||
+                      profile.pilotBrieferName.trim() ||
+                      profile.defaultInitials.trim() ||
+                      'JD',
+                  },
+                  profile,
+                )}
+              </div>
+              <div className="text-xs font-mono font-bold text-slate-700 truncate">
+                {buildUasFilename(
+                  {
+                    ...uas,
+                    jobNumber: uas.jobNumber?.trim() || '2600357.430',
+                    pilotInCommand:
+                      uas.pilotInCommand.trim() ||
+                      profile.pilotBrieferName.trim() ||
+                      profile.defaultInitials.trim() ||
+                      'JD',
+                  },
+                  profile,
+                )}
+              </div>
             </div>
           </section>
 

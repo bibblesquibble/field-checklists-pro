@@ -38,6 +38,7 @@ function triggerTextDownload(content: string, filename: string, mimeType: string
 
 export const HistoryModal: React.FC<HistoryModalProps> = ({ open, onClose }) => {
   const {
+    profile,
     history,
     reopenSavedRecord,
     duplicateSavedBrief,
@@ -83,10 +84,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ open, onClose }) => 
     setFeedback(null);
     try {
       if (record.kind === 'brief') {
-        const res = await generateJobBriefPdf(record.data, record.templateSnapshot);
+        const res = await generateJobBriefPdf(record.data, record.templateSnapshot, profile);
         setStatusBanner(`Exported ${res.filename} (${res.pageCount} pages).`);
       } else {
-        const res = await generateUasPreflightPdf(record.data, record.templateSnapshot);
+        const res = await generateUasPreflightPdf(record.data, record.templateSnapshot, profile);
         setStatusBanner(`Exported ${res.filename} (${res.pageCount} page).`);
       }
     } catch (err) {
@@ -142,7 +143,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({ open, onClose }) => 
     >
       <div className="bg-white w-full max-w-3xl max-h-[92vh] sm:rounded-2xl rounded-t-2xl shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="bg-[#0f1f38] text-white px-4 py-3 flex items-center justify-between gap-3 shrink-0">
+        <div
+          className="bg-[#0f1f38] text-white px-4 pb-3 flex items-center justify-between gap-3 shrink-0"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}
+        >
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-extrabold truncate">
               Saved Checklists ({history.length})

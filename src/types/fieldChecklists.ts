@@ -59,6 +59,9 @@ export interface DroneFleetEntry {
   defaultRthFt: string;
 }
 
+export type FilenameDateFormat = 'MMDDYYYY' | 'YYYY-MM-DD' | 'MM-DD-YYYY';
+export type FilenameSeparator = '-' | '_';
+
 export interface ProfileSettings {
   template: TemplateConfig;
   activeUserId: string | null;
@@ -69,6 +72,10 @@ export interface ProfileSettings {
   crewRoster: CrewMember[];
   supervisors: SupervisorEntry[];
   droneFleet: DroneFleetEntry[];
+  recentJobNumbers?: string[];
+  filenameDateFormat?: FilenameDateFormat;
+  filenameSeparator?: FilenameSeparator;
+  filenameUppercase?: boolean;
   recentWorkOrders: string[];
   recentTasks: string[];
   recentLocations: string[];
@@ -254,6 +261,7 @@ export interface JobBriefZopLoto {
 }
 
 export interface JobBriefingData {
+  jobNumber?: string;
   workOrderNo: string;
   taskNo: string;
   date: string;
@@ -329,6 +337,7 @@ export interface UasChecklistRow {
 }
 
 export interface UasPreflightData {
+  jobNumber?: string;
   // Exact rev3 Header Block
   pilotInCommand: string;
   faaRegNo: string;
@@ -419,20 +428,174 @@ export function sanitizeCsvCell(val: unknown): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-export function buildBriefFilename(brief: JobBriefingData): string {
-  const raw = (brief.taskNo || brief.workOrderNo || brief.jobLocation || 'JobBrief').trim();
-  const safe = raw.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'JobBrief';
-  const datePart = /^\d{4}-\d{2}-\d{2}$/.test(brief.date)
-    ? brief.date
-    : new Date().toISOString().slice(0, 10);
-  return `JobBrief_${safe}_${datePart}.pdf`;
+export function sanitizeJobNumberForFilename(raw: string): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  return s
+    // Replace path separators, illegal OS chars, and all whitespace with underscore (ZERO spaces)
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    // Keep only alphanumerics, periods, hyphens, and underscores
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    // Collapse repeated dots (blocks path traversal `..`), underscores, and hyphens
+    .replace(/\.{2,}/g, '.')
+    .replace(/_+/g, '_')
+    .replace(/-+/g, '-')
+    // Clean up awkward underscore/dot/hyphen boundaries like `._` or `_.`
+    .replace(/\._+/g, '_')
+    .replace(/_+\./g, '_')
+    // Trim leading/trailing dots, dashes, underscores
+    .replace(/^[._-]+|[._-]+$/g, '');
 }
 
-export function buildUasFilename(uas: UasPreflightData): string {
-  const raw = (uas.projectNoDesc || uas.uasModel || 'PreFlight').trim();
-  const safe = raw.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'PreFlight';
-  const datePart = /^\d{4}-\d{2}-\d{2}$/.test(uas.date)
-    ? uas.date
-    : new Date().toISOString().slice(0, 10);
-  return `UAS_PreFlight_${safe}_${datePart}.pdf`;
+function cleanInitialsToken(raw: string | null | undefined): string {
+  return String(raw ?? '')
+    .replace(/[^A-Za-z0-9]+/g, '')
+    .toUpperCase()
+    .slice(0, 5);
+}
+
+export function deriveInitialsForFilename(
+  fullName: string,
+  crewRoster?: CrewMember[],
+  fallbackInitials?: string
+): string {
+  const trimmed = String(fullName ?? '').trim();
+
+  // 1st: Match crew roster entry by case-insensitive name
+  if (trimmed && Array.isArray(crewRoster)) {
+    const lower = trimmed.toLowerCase();
+    const match = crewRoster.find(
+      (m) => m.name && m.name.trim().toLowerCase() === lower && m.initials?.trim()
+    );
+    if (match) {
+      const cleaned = cleanInitialsToken(match.initials);
+      if (cleaned) return cleaned;
+    }
+  }
+
+  // 2nd: Already 2-4 short letters (e.g. "cr" / "CR")
+  if (trimmed && /^[A-Za-z]{2,4}$/.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+
+  // 3rd: Derive uppercase initials from words of fullName
+  if (trimmed) {
+    const words = trimmed
+      .split(/[^A-Za-z0-9]+/)
+      .map((w) => w.trim())
+      .filter(Boolean);
+    if (words.length > 0) {
+      const derived = words
+        .map((w) => w[0])
+        .join('')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 5);
+      if (derived) return derived;
+    }
+  }
+
+  // 4th: Fallback initials
+  return cleanInitialsToken(fallbackInitials);
+}
+
+export function formatFilenameDate(
+  isoDate: string,
+  format: FilenameDateFormat = 'MMDDYYYY'
+): string {
+  let yyyy: string;
+  let mm: string;
+  let dd: string;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(isoDate ?? '').trim());
+  if (match) {
+    yyyy = match[1];
+    mm = match[2];
+    dd = match[3];
+  } else {
+    const now = new Date();
+    yyyy = String(now.getFullYear());
+    mm = String(now.getMonth() + 1).padStart(2, '0');
+    dd = String(now.getDate()).padStart(2, '0');
+  }
+
+  if (format === 'YYYY-MM-DD') {
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  if (format === 'MM-DD-YYYY') {
+    return `${mm}-${dd}-${yyyy}`;
+  }
+  return `${mm}${dd}${yyyy}`;
+}
+
+export function extractLeadingJobToken(projectDesc: string): string {
+  const trimmed = String(projectDesc ?? '').trim();
+  if (!trimmed) return '';
+  const m = /^([A-Za-z0-9][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*)(?:\s*[-–—:|/]\s+|\s+|$)/.exec(trimmed);
+  if (m && m[1]) {
+    return sanitizeJobNumberForFilename(m[1]);
+  }
+  return sanitizeJobNumberForFilename(trimmed);
+}
+
+export function buildBriefFilename(
+  brief: JobBriefingData,
+  profile?: Partial<ProfileSettings>
+): string {
+  const jobRaw =
+    brief.jobNumber?.trim() || brief.taskNo?.trim() || brief.workOrderNo?.trim() || 'JOB';
+  const jobPart = sanitizeJobNumberForFilename(jobRaw) || 'JOB';
+  const dateFmt: FilenameDateFormat = profile?.filenameDateFormat ?? 'MMDDYYYY';
+  const sep: FilenameSeparator = profile?.filenameSeparator === '_' ? '_' : '-';
+  const uppercase = profile?.filenameUppercase !== false;
+
+  const datePart = formatFilenameDate(brief.date, dateFmt);
+  const initialsPart = deriveInitialsForFilename(
+    brief.personGivingBrief || '',
+    profile?.crewRoster,
+    brief.crewRows?.[0]?.initials || profile?.defaultInitials || ''
+  );
+
+  const parts = [jobPart, 'JOB_BRIEF', datePart];
+  if (initialsPart) parts.push(initialsPart);
+
+  let stem = parts.join(sep).replace(/\s+/g, '_');
+  if (uppercase) {
+    stem = stem.toUpperCase();
+  }
+  return `${stem}.pdf`;
+}
+
+export function buildUasFilename(
+  uas: UasPreflightData,
+  profile?: Partial<ProfileSettings>
+): string {
+  let jobPart = '';
+  if (uas.jobNumber?.trim()) {
+    jobPart = sanitizeJobNumberForFilename(uas.jobNumber);
+  } else if (uas.projectNoDesc?.trim()) {
+    jobPart = extractLeadingJobToken(uas.projectNoDesc);
+  } else if (uas.uasModel?.trim()) {
+    jobPart = sanitizeJobNumberForFilename(uas.uasModel);
+  }
+  if (!jobPart) jobPart = 'PREFLIGHT';
+
+  const dateFmt: FilenameDateFormat = profile?.filenameDateFormat ?? 'MMDDYYYY';
+  const sep: FilenameSeparator = profile?.filenameSeparator === '_' ? '_' : '-';
+  const uppercase = profile?.filenameUppercase !== false;
+
+  const datePart = formatFilenameDate(uas.date, dateFmt);
+  const initialsPart = deriveInitialsForFilename(
+    uas.pilotInCommand || '',
+    profile?.crewRoster,
+    profile?.defaultInitials || ''
+  );
+
+  const parts = [jobPart, 'PREFLIGHT_CHECKLIST', datePart];
+  if (initialsPart) parts.push(initialsPart);
+
+  let stem = parts.join(sep).replace(/\s+/g, '_');
+  if (uppercase) {
+    stem = stem.toUpperCase();
+  }
+  return `${stem}.pdf`;
 }

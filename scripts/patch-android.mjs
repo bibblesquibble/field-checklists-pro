@@ -39,8 +39,15 @@ const FILE_PATHS_CONTENT = `<?xml version="1.0" encoding="utf-8"?>
 const MAIN_ACTIVITY_CONTENT = `package com.bibblesquibble.fieldchecklists;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.os.Bundle;
+import android.view.View;
 import android.webkit.WebView;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 
@@ -53,6 +60,33 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // Android 15/16 edge-to-edge safe-area inset handling with #0f1f38 navy chrome
+        int navy = Color.parseColor("#0f1f38");
+        getWindow().setStatusBarColor(navy);
+        getWindow().setNavigationBarColor(navy);
+        getWindow().getDecorView().setBackgroundColor(navy);
+
+        WindowInsetsControllerCompat insetsController =
+            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (insetsController != null) {
+            insetsController.setAppearanceLightStatusBars(false);
+            insetsController.setAppearanceLightNavigationBars(false);
+        }
+
+        View root = findViewById(android.R.id.content);
+        if (root != null) {
+            root.setBackgroundColor(navy);
+            ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+                Insets insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                );
+                view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+                return windowInsets;
+            });
+            ViewCompat.requestApplyInsets(root);
+        }
+
         captureShareIntent(getIntent());
     }
 

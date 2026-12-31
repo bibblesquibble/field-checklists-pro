@@ -6,6 +6,10 @@ import {
   isBriefRedStopActive,
   getBriefRedStopRows,
   sanitizeCsvCell,
+  sanitizeJobNumberForFilename,
+  deriveInitialsForFilename,
+  formatFilenameDate,
+  extractLeadingJobToken,
   buildBriefFilename,
   buildUasFilename,
   type WeatherSnapshot,
@@ -824,16 +828,78 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(sanitizeCsvCell('Normal text')).toBe('"Normal text"');
     });
 
-    it('builds safe filenames for both PDF types', () => {
+    it('builds v1.0.2 zero-space ALL-CAPS MMDDYYYY filenames with dots, fallbacks, path-traversal safety, and no dangling dash', () => {
+      // Exact primary Job Brief & Drone Pre-Flight formats
       const brief = createDefaultJobBrief();
-      brief.taskNo = 'TSK 402/A';
-      brief.date = '2026-06-15';
-      expect(buildBriefFilename(brief)).toBe('JobBrief_TSK_402_A_2026-06-15.pdf');
+      brief.jobNumber = '2600357.430';
+      brief.date = '2026-12-30';
+      brief.personGivingBrief = 'Chris Reed';
+      expect(buildBriefFilename(brief)).toBe('2600357.430-JOB_BRIEF-12302026-CR.pdf');
 
       const uas = createDefaultUasPreflight();
-      uas.projectNoDesc = 'North Corridor Topo';
-      uas.date = '2026-06-15';
-      expect(buildUasFilename(uas)).toBe('UAS_PreFlight_North_Corridor_Topo_2026-06-15.pdf');
+      uas.jobNumber = '2600357.430';
+      uas.date = '2026-12-30';
+      uas.pilotInCommand = 'Chris Reed';
+      expect(buildUasFilename(uas)).toBe('2600357.430-PREFLIGHT_CHECKLIST-12302026-CR.pdf');
+
+      // Zero spaces even with extra whitespace inputs
+      brief.jobNumber = '2600357.430  phase 1';
+      const spacedBriefName = buildBriefFilename(brief);
+      expect(spacedBriefName).toBe('2600357.430_PHASE_1-JOB_BRIEF-12302026-CR.pdf');
+      expect(/\s/.test(spacedBriefName)).toBe(false);
+
+      // Lowercase job number uppercased cleanly
+      brief.jobNumber = '26-352a';
+      expect(buildBriefFilename(brief)).toBe('26-352A-JOB_BRIEF-12302026-CR.pdf');
+
+      // Job Brief taskNo / workOrderNo fallback when jobNumber is blank
+      brief.jobNumber = '';
+      brief.taskNo = 'TSK 402/A';
+      brief.workOrderNo = 'WO-999';
+      expect(buildBriefFilename(brief)).toBe('TSK_402_A-JOB_BRIEF-12302026-CR.pdf');
+
+      brief.taskNo = '';
+      expect(buildBriefFilename(brief)).toBe('WO-999-JOB_BRIEF-12302026-CR.pdf');
+
+      // Drone leading job-number extraction from projectNoDesc
+      uas.jobNumber = '';
+      uas.projectNoDesc = '2600357.430 - Substation Topo';
+      expect(extractLeadingJobToken(uas.projectNoDesc)).toBe('2600357.430');
+      expect(buildUasFilename(uas)).toBe('2600357.430-PREFLIGHT_CHECKLIST-12302026-CR.pdf');
+
+      // Path-traversal safety
+      const safeToken = sanitizeJobNumberForFilename('../2600357.430/a:b');
+      expect(safeToken).not.toContain('..');
+      expect(safeToken).not.toMatch(/[\\/:*?"<>|\s]/);
+      expect(safeToken).toBe('2600357.430_a_b');
+      brief.jobNumber = '../2600357.430/a:b';
+      expect(buildBriefFilename(brief)).toBe('2600357.430_A_B-JOB_BRIEF-12302026-CR.pdf');
+
+      // Blank initials -> NO dangling dash
+      brief.jobNumber = '2600357.430';
+      brief.personGivingBrief = '';
+      brief.crewRows = [];
+      expect(buildBriefFilename(brief, { defaultInitials: '' })).toBe(
+        '2600357.430-JOB_BRIEF-12302026.pdf'
+      );
+      uas.jobNumber = '2600357.430';
+      uas.pilotInCommand = '';
+      expect(buildUasFilename(uas, { defaultInitials: '' })).toBe(
+        '2600357.430-PREFLIGHT_CHECKLIST-12302026.pdf'
+      );
+
+      // Custom profile filename formatting options (date format, separator, case)
+      expect(formatFilenameDate('2026-12-30', 'YYYY-MM-DD')).toBe('2026-12-30');
+      expect(formatFilenameDate('2026-12-30', 'MM-DD-YYYY')).toBe('12-30-2026');
+      expect(deriveInitialsForFilename('Chris Reed')).toBe('CR');
+      brief.personGivingBrief = 'Chris Reed';
+      expect(
+        buildBriefFilename(brief, {
+          filenameDateFormat: 'YYYY-MM-DD',
+          filenameSeparator: '_',
+          filenameUppercase: true,
+        })
+      ).toBe('2600357.430_JOB_BRIEF_2026-12-30_CR.pdf');
     });
   });
 
@@ -915,6 +981,7 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
     it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page, US dates, verbatim rev3 items, and clean 600+ char notes clamp', async () => {
       const uas = createDefaultUasPreflight();
       uas.date = '2026-12-29';
+      uas.jobNumber = '2600357.430';
       uas.pilotInCommand = 'Jordan Pilot';
       uas.faaRegNo = 'FA3TEST107';
       uas.projectNoDesc = 'Corridor Topo Survey 2026';
@@ -941,8 +1008,13 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       const doc = buildUasPreflightPdfDoc(uas, blankTemplate);
       expect(doc.getNumberOfPages()).toBe(1);
 
-      const res = await generateUasPreflightPdf(uas, blankTemplate);
+      const res = await generateUasPreflightPdf(uas, blankTemplate, {
+        filenameDateFormat: 'MMDDYYYY',
+        filenameSeparator: '-',
+        filenameUppercase: true,
+      });
       expect(res.pageCount).toBe(1);
+      expect(res.filename).toBe('2600357.430-PREFLIGHT_CHECKLIST-12292026-JP.pdf');
       const header = bytesToLatin1(res.bytes.slice(0, 5));
       expect(header).toBe('%PDF-');
 
@@ -950,6 +1022,7 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(rawText).not.toMatch(/\\\\[a-zA-Z0-9_.-]+\\/);
       expect(rawText).toContain('12/29/2026');
       expect(rawText).not.toContain('2026-12-29');
+      expect(rawText).toContain('2600357.430 - Corridor Topo Survey 2026');
       expect(rawText).toContain('Dronetag');
       expect(rawText).toContain('2,640 feet');
       expect(rawText).toContain('Ground Obstructions');
