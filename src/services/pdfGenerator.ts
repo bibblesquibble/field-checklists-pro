@@ -9,6 +9,7 @@ import {
   type DroneCheckStatus,
   type FlightModeOption,
   type JobBriefingData,
+  type MadTableRow,
   type ProfileSettings,
   type QualityReviewBlock,
   type RiskLevel,
@@ -22,6 +23,8 @@ import {
   ENVIRONMENTAL_ITEMS,
   MITIGATION_TOOL_ITEMS,
   PPE_ITEMS,
+  SUBSTATION_ALL_MAD_TEXT,
+  SUBSTATION_MAD_DEFAULT,
 } from '../data/jobBriefDefaults';
 import { formatLocalTimestamp, formatUsDate } from './locationWeather';
 
@@ -580,55 +583,419 @@ function drawQualityReviewBox(
   title: string,
   review: QualityReviewBlock
 ): void {
+  const compact = h < 122;
+  const hdrH = compact ? 13.5 : 15;
+  const rowH = compact ? 14.5 : 17;
+  const botH = compact ? 17.5 : 20;
+
   setFill(doc, COLORS.white);
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(x, y, w, h, 'FD');
 
   // Header band
   setFill(doc, COLORS.slateDark);
-  doc.rect(x, y, w, 15, 'F');
-  setText(doc, COLORS.white, 7.6, 'bold');
-  doc.text(title, x + w / 2, y + 10.5, { align: 'center' });
+  doc.rect(x, y, w, hdrH, 'F');
+  setText(doc, COLORS.white, compact ? 7.2 : 7.6, 'bold');
+  doc.text(title, x + w / 2, y + hdrH * 0.7, { align: 'center' });
 
   // Row 1: Post Job Briefing
-  const r1Y = y + 15;
+  const r1Y = y + hdrH;
   setStroke(doc, COLORS.borderLight, 0.45);
-  doc.line(x, r1Y + 17, x + w, r1Y + 17);
-  setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('Post Job Briefing:', x + 4, r1Y + 11.5);
-  drawYesNaInline(doc, x + w - 76, r1Y + 11.5, review.postJobBriefing, 6.8);
+  doc.line(x, r1Y + rowH, x + w, r1Y + rowH);
+  setText(doc, COLORS.slateDark, compact ? 6.5 : 6.8, 'bold');
+  doc.text('Post Job Briefing:', x + 4, r1Y + rowH * 0.68);
+  drawYesNaInline(doc, x + w - 76, r1Y + rowH * 0.68, review.postJobBriefing, compact ? 6.5 : 6.8);
 
   // Row 2: Follow Up Required
-  const r2Y = r1Y + 17;
+  const r2Y = r1Y + rowH;
   setStroke(doc, COLORS.borderLight, 0.45);
-  doc.line(x, r2Y + 17, x + w, r2Y + 17);
-  setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('Follow Up Required:', x + 4, r2Y + 11.5);
-  drawYesNaInline(doc, x + w - 76, r2Y + 11.5, review.followUpRequired, 6.8);
+  doc.line(x, r2Y + rowH, x + w, r2Y + rowH);
+  setText(doc, COLORS.slateDark, compact ? 6.5 : 6.8, 'bold');
+  doc.text('Follow Up Required:', x + 4, r2Y + rowH * 0.68);
+  drawYesNaInline(doc, x + w - 76, r2Y + rowH * 0.68, review.followUpRequired, compact ? 6.5 : 6.8);
 
   // Comments block
-  const cY = r2Y + 17;
-  const cH = h - 15 - 17 - 17 - 20; // 65 pt when h=134
-  setText(doc, COLORS.slateDark, 6.6, 'bold');
-  doc.text('Comments:', x + 4, cY + 10);
-  setText(doc, COLORS.black, 7, 'normal');
-  const lines = clampWrappedLines(doc, review.comments, w - 9, 4, true);
+  const cY = r2Y + rowH;
+  const cH = Math.max(16, h - hdrH - rowH * 2 - botH);
+  setText(doc, COLORS.slateDark, compact ? 6.4 : 6.6, 'bold');
+  doc.text('Comments:', x + 4, cY + (compact ? 8.5 : 10));
+  const commentLineH = compact ? 8.4 : 9.5;
+  const commentStartOffset = compact ? 17 : 20;
+  const maxCommentLines = Math.max(1, Math.min(4, Math.floor((cH - commentStartOffset + 6) / commentLineH)));
+  setText(doc, COLORS.black, compact ? 6.7 : 7, 'normal');
+  const lines = clampWrappedLines(doc, review.comments, w - 9, maxCommentLines, true);
   lines.forEach((line, idx) => {
-    doc.text(line, x + 4, cY + 20 + idx * 9.5);
+    const ly = cY + commentStartOffset + idx * commentLineH;
+    if (ly <= cY + cH - 2) {
+      doc.text(line, x + 4, ly);
+    }
   });
 
   // Bottom Initials / Date row
-  const bY = cY + cH;
+  const bY = y + h - botH;
   setStroke(doc, COLORS.borderLight, 0.5);
   doc.line(x, bY, x + w, bY);
   const splitX = x + Math.floor(w * 0.52);
   doc.line(splitX, bY, splitX, y + h);
-  drawLabeledField(doc, x, bY, splitX - x, 20, 'Initials:', review.initials, {
+  drawLabeledField(doc, x, bY, splitX - x, botH, 'Initials:', review.initials, {
     drawBorder: false,
   });
-  drawLabeledField(doc, splitX, bY, x + w - splitX, 20, 'Date:', formatPdfDate(review.date), {
+  drawLabeledField(doc, splitX, bY, x + w - splitX, botH, 'Date:', formatPdfDate(review.date), {
     drawBorder: false,
   });
+}
+
+interface MadGridLayout {
+  rows: MadTableRow[];
+  hasPG: boolean;
+  hasPP: boolean;
+  isMultiCol: boolean;
+  panelCount: number;
+  rowsPerPanel: number;
+  hdrH: number;
+  subHdrH: number;
+  rowH: number;
+  dataFontSize: number;
+  subHdrFontSize: number;
+  totalH: number;
+  truncatedCount: number;
+}
+
+function computeMadGridLayout(
+  rawRows: MadTableRow[] | undefined,
+  maxAllowedH: number
+): MadGridLayout {
+  const rows = (Array.isArray(rawRows) ? rawRows : []).filter(
+    (r) =>
+      Boolean(cleanPdfText(r.voltageLabel, false)) ||
+      Boolean(cleanPdfText(r.unqualifiedText, false)) ||
+      Boolean(cleanPdfText(r.madText, false))
+  );
+
+  const hdrH = 12.5;
+  if (rows.length === 0) {
+    return {
+      rows: [],
+      hasPG: false,
+      hasPP: false,
+      isMultiCol: false,
+      panelCount: 0,
+      rowsPerPanel: 1,
+      hdrH,
+      subHdrH: 0,
+      rowH: 14.5,
+      dataFontSize: 6.3,
+      subHdrFontSize: 6.0,
+      totalH: Math.min(maxAllowedH, hdrH + 14.5),
+      truncatedCount: 0,
+    };
+  }
+
+  const hasPG = rows.some((r) => Boolean(cleanPdfText(r.phaseToGroundText, false)));
+  const hasPP = rows.some((r) => Boolean(cleanPdfText(r.phaseToPhaseText, false)));
+  const isMultiCol = hasPG || hasPP;
+
+  let panelCount = isMultiCol
+    ? rows.length <= 2
+      ? 1
+      : 2
+    : rows.length <= 1
+      ? 1
+      : rows.length <= 4
+        ? 2
+        : 3;
+
+  const subHdrH = 9.5;
+  const padBottom = 2;
+  let rowsPerPanel = Math.ceil(rows.length / panelCount);
+  let rowH = 10.6;
+  let totalH = hdrH + subHdrH + rowsPerPanel * rowH + padBottom;
+  let truncatedCount = 0;
+
+  if (totalH > maxAllowedH) {
+    // For extreme 2-col row counts, try 4 panels before shrinking aggressively
+    if (!isMultiCol && panelCount < 4 && rows.length > 18) {
+      panelCount = 4;
+      rowsPerPanel = Math.ceil(rows.length / panelCount);
+    }
+    const availBodyH = Math.max(12, maxAllowedH - hdrH - subHdrH - padBottom);
+    const fitRowH = availBodyH / rowsPerPanel;
+    if (fitRowH >= 6.8) {
+      rowH = fitRowH;
+      totalH = hdrH + subHdrH + rowsPerPanel * rowH + padBottom;
+    } else {
+      rowH = 6.8;
+      const maxVisiblePerPanel = Math.max(1, Math.floor(availBodyH / rowH));
+      const maxVisibleTotal = maxVisiblePerPanel * panelCount;
+      truncatedCount = Math.max(0, rows.length - maxVisibleTotal);
+      rowsPerPanel = maxVisiblePerPanel;
+      totalH = Math.min(maxAllowedH, hdrH + subHdrH + rowsPerPanel * rowH + padBottom);
+    }
+  }
+
+  const dataFontSize = Math.max(5.2, Math.min(6.3, rowH * 0.6));
+  const subHdrFontSize = Math.max(5.2, Math.min(6.0, dataFontSize));
+
+  return {
+    rows: truncatedCount > 0 ? rows.slice(0, rowsPerPanel * panelCount) : rows,
+    hasPG,
+    hasPP,
+    isMultiCol,
+    panelCount,
+    rowsPerPanel,
+    hdrH,
+    subHdrH,
+    rowH,
+    dataFontSize,
+    subHdrFontSize,
+    totalH,
+    truncatedCount,
+  };
+}
+
+function drawMadDistanceGrid(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  layout: MadGridLayout,
+  brief: JobBriefingData,
+  template: TemplateConfig
+): void {
+  // Outer framed box
+  setFill(doc, COLORS.white);
+  setStroke(doc, COLORS.navy, 0.75);
+  doc.rect(x, y, w, layout.totalH, 'FD');
+
+  // Header Strip (dark slate/navy with right-aligned All MAD Reviewed w/ Crew check)
+  setFill(doc, COLORS.slateDark);
+  doc.rect(x, y, w, layout.hdrH, 'F');
+
+  const reviewVal: YesNa = brief.allMadReviewed ?? 'PENDING';
+  const hdrTextY = y + layout.hdrH * 0.72;
+  const checkSize = 6.2;
+  const checkY = y + (layout.hdrH - checkSize) / 2;
+
+  // Right-aligned: "All MAD Reviewed w/ Crew: [ ] Yes  [ ] N/A"
+  const rightAreaW = 158;
+  const reviewLabelX = x + w - rightAreaW;
+  setText(doc, COLORS.white, 6.0, 'bold');
+  doc.text('All MAD Reviewed w/ Crew:', reviewLabelX, hdrTextY);
+
+  const yesBoxX = reviewLabelX + 86;
+  drawCheckbox(doc, yesBoxX, checkY, checkSize, reviewVal === 'YES', {
+    fillColor: COLORS.white,
+    borderColor: COLORS.white,
+    checkColor: COLORS.navy,
+  });
+  setText(doc, COLORS.white, 6.1, 'bold');
+  doc.text('Yes', yesBoxX + checkSize + 2.2, hdrTextY);
+
+  const naBoxX = yesBoxX + checkSize + 18;
+  drawCheckbox(doc, naBoxX, checkY, checkSize, reviewVal === 'NA', {
+    fillColor: COLORS.white,
+    borderColor: COLORS.white,
+    checkColor: COLORS.navy,
+  });
+  setText(doc, COLORS.white, 6.1, 'bold');
+  doc.text('N/A', naBoxX + checkSize + 2.2, hdrTextY);
+
+  // Left-aligned title + optional effective date + optional source note
+  const titleBase = cleanPdfText(template.madTableTitle, false) || 'ALL MAD DISTANCES';
+  const effDate = cleanPdfText(template.madTableEffectiveDate, false);
+  const srcNote = cleanPdfText(template.madTableSourceNote, false);
+  const leftParts = [titleBase];
+  if (effDate) leftParts.push(effDate);
+  let headerLeft = leftParts.join(' \u00b7 ');
+  if (srcNote) headerLeft = `${headerLeft} (${srcNote})`;
+
+  setText(doc, COLORS.white, 6.4, 'bold');
+  doc.text(truncateSingleLine(doc, headerLeft, w - rightAreaW - 8), x + 4, hdrTextY);
+
+  // Empty table notice
+  if (layout.rows.length === 0) {
+    const bodyY = y + layout.hdrH;
+    const bodyH = layout.totalH - layout.hdrH;
+    setFill(doc, COLORS.amberFill);
+    doc.rect(x + 0.5, bodyY, w - 1, bodyH - 0.5, 'F');
+    setText(doc, COLORS.amberText, 6.5, 'bold');
+    doc.text(
+      truncateSingleLine(
+        doc,
+        'MAD Table not configured - add official substation MAD distances in Setup -> MAD Table.',
+        w - 10
+      ),
+      x + w / 2,
+      bodyY + bodyH * 0.68,
+      { align: 'center' }
+    );
+    return;
+  }
+
+  // Side-by-side panels
+  const panelGap = 3.5;
+  const sidePad = 2;
+  const innerW = w - sidePad * 2;
+  const panelW = (innerW - panelGap * (layout.panelCount - 1)) / layout.panelCount;
+  const subHdrY = y + layout.hdrH;
+  const bodyTopY = subHdrY + layout.subHdrH;
+
+  // Determine columns per panel
+  interface ColDef {
+    label: string;
+    frac: number;
+    bold?: boolean;
+    getVal: (row: MadTableRow) => string;
+  }
+
+  const cols: ColDef[] = !layout.isMultiCol
+    ? [
+        {
+          label: 'Voltage',
+          frac: 0.45,
+          bold: true,
+          getVal: (r) => cleanPdfText(r.voltageLabel, false),
+        },
+        {
+          label: 'MAD Distance',
+          frac: 0.55,
+          getVal: (r) =>
+            cleanPdfText(r.unqualifiedText, false) || cleanPdfText(r.madText, false),
+        },
+      ]
+    : layout.hasPG && layout.hasPP
+      ? [
+          {
+            label: 'Voltage',
+            frac: 0.27,
+            bold: true,
+            getVal: (r) => cleanPdfText(r.voltageLabel, false),
+          },
+          {
+            label: 'Unqual / Pri',
+            frac: 0.25,
+            getVal: (r) =>
+              cleanPdfText(r.unqualifiedText, false) || cleanPdfText(r.madText, false),
+          },
+          {
+            label: 'Qual P-G',
+            frac: 0.24,
+            getVal: (r) => cleanPdfText(r.phaseToGroundText, false) || '--',
+          },
+          {
+            label: 'Qual P-P',
+            frac: 0.24,
+            getVal: (r) => cleanPdfText(r.phaseToPhaseText, false) || '--',
+          },
+        ]
+      : layout.hasPG
+        ? [
+            {
+              label: 'Voltage',
+              frac: 0.32,
+              bold: true,
+              getVal: (r) => cleanPdfText(r.voltageLabel, false),
+            },
+            {
+              label: 'Unqual / Pri',
+              frac: 0.34,
+              getVal: (r) =>
+                cleanPdfText(r.unqualifiedText, false) || cleanPdfText(r.madText, false),
+            },
+            {
+              label: 'Qual P-G',
+              frac: 0.34,
+              getVal: (r) => cleanPdfText(r.phaseToGroundText, false) || '--',
+            },
+          ]
+        : [
+            {
+              label: 'Voltage',
+              frac: 0.32,
+              bold: true,
+              getVal: (r) => cleanPdfText(r.voltageLabel, false),
+            },
+            {
+              label: 'Unqual / Pri',
+              frac: 0.34,
+              getVal: (r) =>
+                cleanPdfText(r.unqualifiedText, false) || cleanPdfText(r.madText, false),
+            },
+            {
+              label: 'Qual P-P',
+              frac: 0.34,
+              getVal: (r) => cleanPdfText(r.phaseToPhaseText, false) || '--',
+            },
+          ];
+
+  for (let p = 0; p < layout.panelCount; p += 1) {
+    const px = x + sidePad + p * (panelW + panelGap);
+    const slice = layout.rows.slice(
+      p * layout.rowsPerPanel,
+      (p + 1) * layout.rowsPerPanel
+    );
+    const panelH = layout.subHdrH + layout.rowsPerPanel * layout.rowH;
+
+    // Column subheader strip
+    setFill(doc, COLORS.bgBar);
+    doc.rect(px, subHdrY, panelW, layout.subHdrH, 'F');
+
+    let cx = px;
+    const colOffsets: { x: number; w: number; col: ColDef }[] = cols.map((col, idx) => {
+      const cw =
+        idx === cols.length - 1
+          ? px + panelW - cx
+          : Number((panelW * col.frac).toFixed(2));
+      const item = { x: cx, w: cw, col };
+      cx += cw;
+      return item;
+    });
+
+    setText(doc, COLORS.navy, layout.subHdrFontSize, 'bold');
+    colOffsets.forEach(({ x: ox, w: ow, col }) => {
+      doc.text(truncateSingleLine(doc, col.label, ow - 3), ox + 2.2, subHdrY + layout.subHdrH * 0.74);
+    });
+
+    // Data rows with alternating zebra shading
+    for (let r = 0; r < layout.rowsPerPanel; r += 1) {
+      const ry = bodyTopY + r * layout.rowH;
+      const rowData = slice[r];
+      setFill(doc, r % 2 === 1 ? COLORS.bgHeader : COLORS.white);
+      doc.rect(px, ry, panelW, layout.rowH, 'F');
+
+      setStroke(doc, COLORS.borderLight, 0.35);
+      doc.line(px, ry, px + panelW, ry);
+
+      if (rowData) {
+        const isLastOverflowCell =
+          layout.truncatedCount > 0 &&
+          p === layout.panelCount - 1 &&
+          r === layout.rowsPerPanel - 1;
+        const textBaseline = ry + layout.rowH * 0.72;
+        colOffsets.forEach(({ x: ox, w: ow, col }, cIdx) => {
+          let val = col.getVal(rowData);
+          if (isLastOverflowCell && cIdx === colOffsets.length - 1) {
+            val = `${val} (+${layout.truncatedCount})`;
+          }
+          setText(
+            doc,
+            col.bold ? COLORS.navy : COLORS.black,
+            layout.dataFontSize,
+            col.bold ? 'bold' : 'normal'
+          );
+          doc.text(truncateSingleLine(doc, val, ow - 3.5), ox + 2.2, textBaseline);
+        });
+      }
+    }
+
+    // Crisp vertical column dividers & outer panel frame
+    setStroke(doc, COLORS.borderLight, 0.4);
+    for (let c = 1; c < colOffsets.length; c += 1) {
+      doc.line(colOffsets[c].x, subHdrY, colOffsets[c].x, subHdrY + panelH);
+    }
+    setStroke(doc, COLORS.border, 0.55);
+    doc.rect(px, subHdrY, panelW, panelH, 'S');
+  }
 }
 
 function drawRiskLevelStack(
@@ -939,22 +1306,29 @@ export function buildJobBriefPdfDoc(
     });
   }
 
-  // 4. Health / Walk-Down / ERP / Non-Electrical LOTO Boxed Block (y=200..268, h=68)
-  const hBlockY = 200;
-  const hBlockH = 68;
+  const showMadTable = brief.includeAllMadDistances === true;
+
+  // 4. Health / Walk-Down / ERP / Non-Electrical LOTO Boxed Block
+  // Standard mode: y=200..268 (h=68). Substation/All-MAD mode: y=199..263 (h=64).
+  const hBlockY = showMadTable ? 199 : 200;
+  const hRow1H = showMadTable ? 16 : 17;
+  const hRow2H = showMadTable ? 29 : 31;
+  const hRow3H = showMadTable ? 19 : 20;
+  const hBlockH = hRow1H + hRow2H + hRow3H;
   setFill(doc, COLORS.white);
   setStroke(doc, COLORS.slateDark, 0.75);
   doc.rect(MARGIN, hBlockY, USABLE_W, hBlockH, 'FD');
 
-  // Row 1 (y=200..217, h=17): Special Health Concerns + Walk Down Complete
+  // Row 1: Special Health Concerns + Walk Down Complete
   const hSplit1 = MARGIN + 372;
   setStroke(doc, COLORS.borderLight, 0.5);
-  doc.line(MARGIN, hBlockY + 17, MARGIN + USABLE_W, hBlockY + 17);
-  doc.line(hSplit1, hBlockY, hSplit1, hBlockY + 17);
+  doc.line(MARGIN, hBlockY + hRow1H, MARGIN + USABLE_W, hBlockY + hRow1H);
+  doc.line(hSplit1, hBlockY, hSplit1, hBlockY + hRow1H);
 
+  const hRow1TextY = hBlockY + hRow1H * 0.68;
   setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('Special Health Concerns?', MARGIN + 4, hBlockY + 11.5);
-  drawHealthNYInline(doc, MARGIN + 96, hBlockY + 11.5, brief.specialHealthConcerns, 6.8);
+  doc.text('Special Health Concerns?', MARGIN + 4, hRow1TextY);
+  drawHealthNYInline(doc, MARGIN + 96, hRow1TextY, brief.specialHealthConcerns, 6.8);
 
   if (brief.specialHealthConcerns === 'Y') {
     const healthDisplay = brief.specialHealthKeepPrivate
@@ -964,23 +1338,23 @@ export function buildJobBriefPdfDoc(
     doc.text(
       truncateSingleLine(doc, healthDisplay, hSplit1 - (MARGIN + 136) - 4),
       MARGIN + 136,
-      hBlockY + 11.5
+      hRow1TextY
     );
   }
 
   setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('Walk Down Complete:', hSplit1 + 4, hBlockY + 11.5);
-  drawYesNaInline(doc, hSplit1 + 88, hBlockY + 11.5, brief.walkDownComplete, 6.8);
+  doc.text('Walk Down Complete:', hSplit1 + 4, hRow1TextY);
+  drawYesNaInline(doc, hSplit1 + 88, hRow1TextY, brief.walkDownComplete, 6.8);
 
-  // Row 2 (y=217..248, h=31): Discuss Emergency Response Plan + ERP Verified
-  const erpY = hBlockY + 17;
+  // Row 2: Discuss Emergency Response Plan + ERP Verified
+  const erpY = hBlockY + hRow1H;
   const erpSplit = MARGIN + 422;
   setStroke(doc, COLORS.borderLight, 0.5);
-  doc.line(MARGIN, erpY + 31, MARGIN + USABLE_W, erpY + 31);
-  doc.line(erpSplit, erpY, erpSplit, erpY + 31);
+  doc.line(MARGIN, erpY + hRow2H, MARGIN + USABLE_W, erpY + hRow2H);
+  doc.line(erpSplit, erpY, erpSplit, erpY + hRow2H);
 
   setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('Discuss Emergency Response Plan:', MARGIN + 4, erpY + 10.5);
+  doc.text('Discuss Emergency Response Plan:', MARGIN + 4, erpY + (showMadTable ? 9.5 : 10.5));
   const erpCombined = [
     cleanPdfText(brief.erpRescueNotes, false),
     ...(brief.erpRescueTags || [])
@@ -992,20 +1366,21 @@ export function buildJobBriefPdfDoc(
   setText(doc, COLORS.black, 7, 'normal');
   const erpLines = clampWrappedLines(doc, erpCombined, erpSplit - MARGIN - 10, 2, false);
   erpLines.forEach((line, idx) => {
-    doc.text(line, MARGIN + 4, erpY + 20 + idx * 8.8);
+    doc.text(line, MARGIN + 4, erpY + (showMadTable ? 18.2 : 20) + idx * (showMadTable ? 8.2 : 8.8));
   });
 
   setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('ERP Verified:', erpSplit + 4, erpY + 18);
-  drawYesNaInline(doc, erpSplit + 54, erpY + 18, brief.erpVerified, 6.8);
+  doc.text('ERP Verified:', erpSplit + 4, erpY + hRow2H * 0.58);
+  drawYesNaInline(doc, erpSplit + 54, erpY + hRow2H * 0.58, brief.erpVerified, 6.8);
 
-  // Row 3 (y=248..268, h=20): Non-Electrical LOTO
-  const nonElecY = erpY + 31;
+  // Row 3: Non-Electrical LOTO
+  const nonElecY = erpY + hRow2H;
+  const nonElecTextY = nonElecY + hRow3H * 0.65;
   setStroke(doc, COLORS.borderLight, 0.5);
   doc.line(erpSplit, nonElecY, erpSplit, hBlockY + hBlockH);
   setText(doc, COLORS.slateDark, 6.8, 'bold');
   const nonElecLabel = 'Identified & isolated non-electrical hazards per LOTO:';
-  doc.text(nonElecLabel, MARGIN + 4, nonElecY + 12.8);
+  doc.text(nonElecLabel, MARGIN + 4, nonElecTextY);
   const nonElecTags = (brief.zop.nonElectricalHazardTags || [])
     .map((t) => cleanPdfText(t, false))
     .filter(Boolean)
@@ -1016,21 +1391,101 @@ export function buildJobBriefPdfDoc(
     doc.text(
       truncateSingleLine(doc, nonElecTags, erpSplit - labelEndX - 4),
       labelEndX,
-      nonElecY + 12.8
+      nonElecTextY
     );
   }
   drawYesNaInline(
     doc,
     erpSplit + 34,
-    nonElecY + 12.8,
+    nonElecTextY,
     brief.zop.nonElectricalHazardsIsolated,
     6.8
   );
 
-  // 5. Boxed Zone Of Protection Information / LOTO (y=272..486, h=214)
-  const zopY = 272;
-  const zopH = 214;
+  // 5. Boxed Zone Of Protection Information / LOTO
+  // Standard mode: exact v1.0.2 vertical geometry (y=272..486, h=214).
+  // Substation/All-MAD mode: dynamically budgets MAD grid + compressed empty/NA blocks strictly <= y=757!
+  const zopY = showMadTable ? hBlockY + hBlockH + 3 : 272; // 266 in MAD mode, 272 in standard mode
+  const zopHdrH = showMadTable ? 15 : 16;
+  const zRowH = showMadTable ? 15.5 : 18;
+  const zGridY = zopY + zopHdrH;
+  const zRowsEndY = zGridY + zRowH * 7; // 389.5 in MAD mode, 414 in standard mode
+  const zHalfW = USABLE_W / 2; // 282
+  const zMidX = MARGIN + zHalfW;
   const zopDim = brief.zop.masterNa;
+
+  // Compute vertical budget for MAD mode vs Standard mode
+  let madGridLayout: MadGridLayout | null = null;
+  let altH = 72;
+  let midH = 40;
+  let starH = 40;
+  let condH = 40;
+  let bandGap = 3;
+  let qrH = 134;
+  let qrGapTop = 4;
+  let zopGapBelow = 4;
+  const madPadTop = 2.5;
+  const madPadBot = 2.5;
+
+  if (showMadTable) {
+    altH = brief.zop.workersAlterationNa ? 14 : 36;
+    const minMidH = brief.midShiftNa ? 15 : 30;
+    const minStarH = brief.starNa ? 15 : 30;
+    const minCondH = brief.conditionChangeNa ? 15 : 30;
+    bandGap = 2.5;
+    zopGapBelow = 3;
+    qrGapTop = 3;
+    const minQrH = 96;
+    const page1MaxBottomY = 757; // clean 5 pt clearance above footer rule at y=762
+
+    const minBelowMadY =
+      madPadTop +
+      madPadBot +
+      altH +
+      zopGapBelow +
+      minMidH +
+      bandGap +
+      minStarH +
+      bandGap +
+      minCondH +
+      qrGapTop +
+      minQrH;
+
+    const maxAllowedMadH = Math.max(27, page1MaxBottomY - zRowsEndY - minBelowMadY);
+    madGridLayout = computeMadGridLayout(template.madLookupTable, maxAllowedMadH);
+
+    // Distribute remaining vertical slack cleanly so Page 1 looks balanced and never sparse
+    let slack = Math.max(
+      0,
+      page1MaxBottomY - (zRowsEndY + madPadTop + madGridLayout.totalH + madPadBot + minBelowMadY - madPadTop - madPadBot)
+    );
+    // Grow Quality Review boxes first (up to 124 pt)
+    const qrAdd = Math.min(slack, 124 - minQrH);
+    qrH = minQrH + qrAdd;
+    slack -= qrAdd;
+
+    // Grow active detail bands (up to 36 pt) and N/A bands (up to 21 pt)
+    const growBand = (minH: number, isNa: boolean): number => {
+      const targetMax = isNa ? 21 : 36;
+      const add = Math.min(slack, Math.max(0, targetMax - minH));
+      slack -= add;
+      return minH + add;
+    };
+    starH = growBand(minStarH, brief.starNa);
+    midH = growBand(minMidH, brief.midShiftNa);
+    condH = growBand(minCondH, brief.conditionChangeNa);
+
+    // If Workers Alteration Log is active and slack remains, give it up to 48 pt
+    if (!brief.zop.workersAlterationNa && slack > 0) {
+      const altAdd = Math.min(slack, 12);
+      altH += altAdd;
+      slack -= altAdd;
+    }
+  }
+
+  const madAreaH =
+    showMadTable && madGridLayout ? madPadTop + madGridLayout.totalH + madPadBot : 0;
+  const zopH = zopHdrH + zRowH * 7 + madAreaH + altH;
 
   setFill(doc, COLORS.white);
   setStroke(doc, COLORS.slateDark, 0.8);
@@ -1038,26 +1493,20 @@ export function buildJobBriefPdfDoc(
 
   // Header bar with Master N/A checkbox
   setFill(doc, COLORS.navy);
-  doc.rect(MARGIN, zopY, USABLE_W, 16, 'F');
-  setText(doc, COLORS.white, 7.8, 'bold');
+  doc.rect(MARGIN, zopY, USABLE_W, zopHdrH, 'F');
+  setText(doc, COLORS.white, showMadTable ? 7.5 : 7.8, 'bold');
   doc.text(
     'Zone Of Protection Information / LOTO  -  USE PROPER TESTING EQUIPMENT',
     MARGIN + 5,
-    zopY + 11
+    zopY + zopHdrH * 0.7
   );
-  drawCheckbox(doc, PAGE_W - MARGIN - 36, zopY + 4, 8, brief.zop.masterNa, {
+  drawCheckbox(doc, PAGE_W - MARGIN - 36, zopY + (zopHdrH - 7.8) / 2, 7.8, brief.zop.masterNa, {
     fillColor: COLORS.white,
     borderColor: COLORS.white,
     checkColor: COLORS.navy,
   });
-  setText(doc, COLORS.white, 7.4, 'bold');
-  doc.text('N/A', PAGE_W - MARGIN - 25, zopY + 11);
-
-  // 7 tight 2-column rows (y=288..414, 7 * 18 = 126 pt)
-  const zGridY = zopY + 16;
-  const zRowH = 18;
-  const zHalfW = USABLE_W / 2; // 282
-  const zMidX = MARGIN + zHalfW;
+  setText(doc, COLORS.white, 7.2, 'bold');
+  doc.text('N/A', PAGE_W - MARGIN - 25, zopY + zopHdrH * 0.7);
 
   const drawZopYesNaCell = (
     cx: number,
@@ -1070,12 +1519,23 @@ export function buildJobBriefPdfDoc(
       brief.zop.masterNa && (val === 'PENDING' || val === 'NA') ? 'NA' : val;
     setStroke(doc, COLORS.borderLight, 0.45);
     doc.rect(cx, cy, zHalfW, zRowH, 'S');
-    setText(doc, zopDim ? COLORS.slateMid : COLORS.slateDark, 6.5, 'bold');
-    doc.text(label, cx + 4, cy + 11.8);
-    drawYesNaInline(doc, cx + zHalfW - 76, cy + 11.8, effectiveVal, 6.6, zopDim);
+    const baselineY = cy + zRowH * 0.67;
+    setText(doc, zopDim ? COLORS.slateMid : COLORS.slateDark, showMadTable ? 6.3 : 6.5, 'bold');
+    doc.text(label, cx + 4, baselineY);
+    drawYesNaInline(doc, cx + zHalfW - 76, baselineY, effectiveVal, showMadTable ? 6.4 : 6.6, zopDim);
   };
 
-  // Row 1
+  // Row 1 — MAD Requirements points directly to Page 1 table when showMadTable === true
+  const rawMadReq = cleanPdfText(brief.zop.madRequirements, false);
+  const madReqDisplay = showMadTable
+    ? !rawMadReq ||
+      rawMadReq === cleanPdfText(SUBSTATION_ALL_MAD_TEXT, false) ||
+      rawMadReq === cleanPdfText(SUBSTATION_MAD_DEFAULT, false) ||
+      /^n\/a(\s*\(non-energized\))?$/i.test(rawMadReq)
+      ? 'See ALL MAD table below'
+      : rawMadReq
+    : brief.zop.madRequirements;
+
   drawZopYesNaCell(
     MARGIN,
     zGridY,
@@ -1089,8 +1549,8 @@ export function buildJobBriefPdfDoc(
     zHalfW,
     zRowH,
     'MAD Requirements:',
-    brief.zop.madRequirements,
-    { dimmed: zopDim }
+    madReqDisplay,
+    { dimmed: showMadTable ? false : zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
 
   // Row 2
@@ -1102,7 +1562,7 @@ export function buildJobBriefPdfDoc(
     zRowH,
     'Clearance / Admin Order #:',
     brief.zop.clearanceOrderNo,
-    { dimmed: zopDim }
+    { dimmed: zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
   drawLabeledField(
     doc,
@@ -1112,7 +1572,7 @@ export function buildJobBriefPdfDoc(
     zRowH,
     'Line / Feeder / Circuit #:',
     brief.zop.lineFeederCircuitNo,
-    { dimmed: zopDim }
+    { dimmed: zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
 
   // Row 3
@@ -1124,7 +1584,7 @@ export function buildJobBriefPdfDoc(
     zRowH,
     'Voltage(s):',
     brief.zop.voltages,
-    { dimmed: zopDim }
+    { dimmed: zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
   drawLabeledField(
     doc,
@@ -1134,7 +1594,7 @@ export function buildJobBriefPdfDoc(
     zRowH,
     'Equipment #:',
     brief.zop.equipmentNo,
-    { dimmed: zopDim }
+    { dimmed: zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
 
   // Row 4
@@ -1194,19 +1654,39 @@ export function buildJobBriefPdfDoc(
     zRowH,
     '# of Grnds.:',
     brief.zop.numGrounds,
-    { dimmed: zopDim }
+    { dimmed: zopDim, valueFontSize: showMadTable ? 6.7 : 7.0 }
   );
 
-  // Workers Alteration Log (y=414..486, h=72) — NO duplicate "N/A" in body when header N/A is checked
-  const altY = zGridY + zRowH * 7; // 414
+  // Embedded Full-Width Adaptive Substation MAD Distance Grid (RIGHT INSIDE ZOP, BEFORE Workers Alteration Log!)
+  if (showMadTable && madGridLayout) {
+    drawMadDistanceGrid(
+      doc,
+      MARGIN + 3,
+      zRowsEndY + madPadTop,
+      USABLE_W - 6, // 558 pt full-width crisp inset frame
+      madGridLayout,
+      brief,
+      template
+    );
+  }
+
+  // Workers Alteration Log — collapses to crisp 14 pt single-line header when N/A in MAD mode!
+  const altY = zRowsEndY + madAreaH;
+  const altHdrH = showMadTable && brief.zop.workersAlterationNa ? altH : 14;
   setFill(doc, COLORS.bgHeader);
   setStroke(doc, COLORS.border, 0.5);
-  doc.rect(MARGIN, altY, USABLE_W, 14, 'FD');
+  doc.rect(MARGIN, altY, USABLE_W, altHdrH, 'FD');
   setText(doc, COLORS.slateDark, 7, 'bold');
-  doc.text('Workers Alteration Log', MARGIN + 4, altY + 9.8);
-  drawCheckbox(doc, PAGE_W - MARGIN - 34, altY + 3.2, 7, brief.zop.workersAlterationNa);
+  doc.text('Workers Alteration Log', MARGIN + 4, altY + altHdrH * 0.7);
+  drawCheckbox(
+    doc,
+    PAGE_W - MARGIN - 34,
+    altY + (altHdrH - 7) / 2,
+    7,
+    brief.zop.workersAlterationNa
+  );
   setText(doc, COLORS.slateDark, 6.8, 'bold');
-  doc.text('N/A', PAGE_W - MARGIN - 24, altY + 9.8);
+  doc.text('N/A', PAGE_W - MARGIN - 24, altY + altHdrH * 0.7);
 
   if (!brief.zop.workersAlterationNa) {
     const altEntries: string[] = [];
@@ -1222,15 +1702,25 @@ export function buildJobBriefPdfDoc(
     }
     const altContent = altEntries.join('  |  ');
     if (altContent) {
-      setText(doc, COLORS.black, 6.9, 'normal');
-      const altLines = clampWrappedLines(doc, altContent, USABLE_W - 10, 4, false);
+      const altBodyH = altH - altHdrH;
+      const altLineH = showMadTable ? 8.8 : 10;
+      const maxAltLines = Math.max(1, Math.min(4, Math.floor((altBodyH - 4) / altLineH)));
+      setText(doc, COLORS.black, showMadTable ? 6.6 : 6.9, 'normal');
+      const altLines = clampWrappedLines(doc, altContent, USABLE_W - 10, maxAltLines, false);
       altLines.forEach((line, idx) => {
-        doc.text(line, MARGIN + 5, altY + 24 + idx * 10);
+        const ly = altY + altHdrH + 9 + idx * altLineH;
+        if (ly <= altY + altH - 2) {
+          doc.text(line, MARGIN + 5, ly);
+        }
       });
     }
   }
 
-  // 6. Mid-Shift / STAR Points / Condition & Scope Change (y=490..616)
+  // Re-stroke ZOP outer border crisp on top
+  setStroke(doc, COLORS.slateDark, 0.8);
+  doc.rect(MARGIN, zopY, USABLE_W, zopH, 'S');
+
+  // 6. Mid-Shift / STAR Points / Condition & Scope Change
   // Leave body completely empty when header N/A is checked (ZERO duplicate "N/A N/A"!)
   const drawDetailBand = (
     by: number,
@@ -1240,59 +1730,73 @@ export function buildJobBriefPdfDoc(
     details: string,
     centerExtra?: string
   ): void => {
+    const bandHdrH = bh <= 17 ? bh : 13;
     setFill(doc, COLORS.white);
     setStroke(doc, COLORS.slateDark, 0.7);
     doc.rect(MARGIN, by, USABLE_W, bh, 'FD');
 
     setFill(doc, COLORS.bgHeader);
-    doc.rect(MARGIN, by, USABLE_W, 13, 'F');
-    setStroke(doc, COLORS.borderLight, 0.5);
-    doc.line(MARGIN, by + 13, MARGIN + USABLE_W, by + 13);
+    doc.rect(MARGIN, by, USABLE_W, bandHdrH, 'F');
+    if (bh > bandHdrH) {
+      setStroke(doc, COLORS.borderLight, 0.5);
+      doc.line(MARGIN, by + bandHdrH, MARGIN + USABLE_W, by + bandHdrH);
+    }
 
+    const hdrBaseline = by + bandHdrH * 0.72;
     setText(doc, COLORS.slateDark, 7, 'bold');
-    doc.text(title, MARGIN + 4, by + 9.4);
+    doc.text(title, MARGIN + 4, hdrBaseline);
 
     if (centerExtra) {
       setText(doc, COLORS.slateDark, 6.8, 'normal');
-      doc.text(truncateSingleLine(doc, centerExtra, 260), MARGIN + 150, by + 9.4);
+      doc.text(truncateSingleLine(doc, centerExtra, 260), MARGIN + 150, hdrBaseline);
     }
 
-    drawCheckbox(doc, PAGE_W - MARGIN - 34, by + 2.8, 7, isNa);
+    drawCheckbox(doc, PAGE_W - MARGIN - 34, by + (bandHdrH - 7) / 2, 7, isNa);
     setText(doc, COLORS.slateDark, 6.8, 'bold');
-    doc.text('N/A', PAGE_W - MARGIN - 24, by + 9.4);
+    doc.text('N/A', PAGE_W - MARGIN - 24, hdrBaseline);
 
-    if (!isNa) {
+    if (!isNa && bh > bandHdrH + 6) {
       const bodyText = cleanPdfText(details, false);
       if (bodyText) {
-        setText(doc, COLORS.black, 7.1, 'normal');
-        const bodyLines = clampWrappedLines(doc, bodyText, USABLE_W - 10, 2, false);
+        const bodyH = bh - bandHdrH;
+        const lineH = bodyH < 21 ? 8.4 : 10;
+        const maxLines = bodyH < 17 ? 1 : 2;
+        setText(doc, COLORS.black, bodyH < 21 ? 6.8 : 7.1, 'normal');
+        const bodyLines = clampWrappedLines(doc, bodyText, USABLE_W - 10, maxLines, false);
         bodyLines.forEach((line, idx) => {
-          doc.text(line, MARGIN + 5, by + 23.5 + idx * 10);
+          const ly = by + bandHdrH + (bodyH < 21 ? 8.8 : 10.5) + idx * lineH;
+          if (ly <= by + bh - 2) {
+            doc.text(line, MARGIN + 5, ly);
+          }
         });
       }
     }
   };
 
-  drawDetailBand(490, 40, 'Mid-Shift Job Briefing', brief.midShiftNa, brief.midShiftDetails);
+  const midY = showMadTable ? zopY + zopH + zopGapBelow : 490;
+  drawDetailBand(midY, midH, 'Mid-Shift Job Briefing', brief.midShiftNa, brief.midShiftDetails);
+
+  const starY = midY + midH + bandGap;
   drawDetailBand(
-    533,
-    40,
+    starY,
+    starH,
     'STAR Points',
     brief.starNa,
     brief.starDetails,
     `Glove Change: ${cleanPdfText(brief.starGloveChange) || '--'}`
   );
+
+  const condY = starY + starH + bandGap;
   drawDetailBand(
-    576,
-    40,
+    condY,
+    condH,
     'Condition / Scope Change',
     brief.conditionChangeNa,
     brief.conditionChangeDetails
   );
 
-  // 7. Side-by-Side Quality Review Blocks (y=620..754, h=134)
-  const qrY = 620;
-  const qrH = 134;
+  // 7. Side-by-Side Quality Review Blocks (strictly ends <= 757 pt above y=762 footer rule!)
+  const qrY = showMadTable ? condY + condH + qrGapTop : 620;
   const qrGap = 8;
   const qrW = (USABLE_W - qrGap) / 2; // 278 pt
   drawQualityReviewBox(doc, MARGIN, qrY, qrW, qrH, 'Person In Charge Only', brief.picReview);

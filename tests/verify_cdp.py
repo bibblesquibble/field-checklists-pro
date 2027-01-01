@@ -626,7 +626,20 @@ def main() -> int:
             assert "ACTIVE SUBSTATION" in sub_text and "OBSERVE MAD" in sub_text, (
                 "Active Substation modifier text not visible in Job Brief!"
             )
-            print("[PASS] Active Substation modifier applied cleanly in UI")
+            mad_card_check = cdp.eval_js(
+                """
+                (() => {
+                  const card = document.querySelector('[data-testid="substation-mad-preview-card"]');
+                  const cb = document.querySelector('input[aria-label*="Include All MAD Distances"]');
+                  return { hasCard: !!card, cbChecked: cb ? cb.checked : null };
+                })()
+                """
+            )
+            assert mad_card_check["hasCard"] and mad_card_check["cbChecked"] is True, (
+                f"Substation MAD preview card / checkbox not active: {mad_card_check}"
+            )
+            assert_no_overflow("Mobile 390x844 — Job Brief (Active Substation + MAD Preview Card)")
+            print("[PASS] Active Substation modifier & MAD Preview Card applied cleanly with 0px overflow")
 
             # Trigger After = HIGH on first risk row to test RED STOP gate
             red_stop_res = cdp.eval_js(
@@ -740,6 +753,36 @@ def main() -> int:
                 f"Logo did not appear auto-trimmed from 400x300: {trimmed_img}"
             )
             print(f"[PASS] Logo auto-trimmed cleanly: {trimmed_img['natW']}x{trimmed_img['natH']}")
+            # Load OSHA 1926.1408 Table A Baseline (6-row 2-column table) via Settings MAD Table editor
+            osha_loaded = cdp.eval_js(
+                """
+                (() => {
+                  const btns = Array.from(document.querySelectorAll('button'));
+                  const oshaBtn = btns.find(b => /Load OSHA 1926\\.1408 Table A Baseline/i.test(b.textContent || ''));
+                  if (!oshaBtn) return { ok: false, reason: 'OSHA button not found' };
+                  oshaBtn.click();
+                  return { ok: true };
+                })()
+                """
+            )
+            assert osha_loaded["ok"], f"Failed to open OSHA baseline confirm: {osha_loaded}"
+            time.sleep(0.25)
+            cdp.eval_js(
+                """
+                (() => {
+                  const btn = Array.from(document.querySelectorAll('button')).find(b => /Confirm Load OSHA Baseline/i.test(b.textContent || ''));
+                  if (btn) btn.click();
+                  const effInput = Array.from(document.querySelectorAll('input')).find(i => (i.placeholder || '').includes('Eff. 01/01/2027'));
+                  if (effInput) {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(effInput, 'Eff. 01/01/2027');
+                    effInput.dispatchEvent(new Event('input', { bubbles: true }));
+                  }
+                })()
+                """
+            )
+            time.sleep(0.35)
+            assert_no_overflow("Mobile 390x844 — SettingsModal (MAD Table Editor)")
             cdp.screenshot(out_dir / "02_mobile_settings_logo.png")
 
             # Close SettingsModal
@@ -830,7 +873,7 @@ def main() -> int:
             )
             print(f"[PASS] Live Job Brief filename preview verified: {brief_preview}")
 
-            # Export 2-Page Job Brief PDF from Job Brief tab
+            # Export 2-Page Job Brief PDF #1: 6-row 2-column OSHA Baseline (3-panel Page 1 strip)
             cdp.eval_js("window.__CAPTURED_PDFS__ = [];")
             jb_export = cdp.eval_js(
                 """
@@ -849,10 +892,118 @@ def main() -> int:
             jb_bytes = base64.b64decode(jb_pdfs[-1]["base64"])
             assert jb_bytes.startswith(b"%PDF-"), "Job Brief export is not a valid %PDF-"
             jb_pages = count_pdf_pages_raw(jb_bytes)
-            assert jb_pages == 2, f"Job Brief PDF expected STRICTLY 2 pages, got {jb_pages}"
-            jb_pdf_path = out_dir / "job_brief_2page.pdf"
+            assert jb_pages == 2, f"Job Brief (6-row OSHA) PDF expected STRICTLY 2 pages, got {jb_pages}"
+            jb_pdf_path = out_dir / "job_brief_6row_osha_2page.pdf"
             jb_pdf_path.write_bytes(jb_bytes)
-            print(f"[PASS] Exported Job Brief PDF: {len(jb_bytes)} bytes, {jb_pages} pages -> {jb_pdf_path}")
+            print(f"[PASS] Exported 6-row OSHA Job Brief PDF: {len(jb_bytes)} bytes, {jb_pages} pages -> {jb_pdf_path}")
+
+            # Open Settings -> Paste 10-row multi-column (Unqual / P-G / P-P) stress table -> Export Job Brief PDF #2
+            cdp.eval_js(
+                """
+                (() => {
+                  const btn = Array.from(document.querySelectorAll('button')).find(b => /Setup|Settings/i.test(b.textContent || b.getAttribute('aria-label') || ''));
+                  if (btn) btn.click();
+                })()
+                """
+            )
+            time.sleep(0.4)
+            cdp.eval_js(
+                """
+                (() => {
+                  const pasteToggle = Array.from(document.querySelectorAll('button')).find(b => /Paste Rows/i.test(b.textContent || ''));
+                  if (pasteToggle) pasteToggle.click();
+                })()
+                """
+            )
+            time.sleep(0.25)
+            cdp.eval_js(
+                """
+                (() => {
+                  const ta = document.querySelector('textarea[aria-label*="Paste MAD rows"]');
+                  const titleIn = Array.from(document.querySelectorAll('input')).find(i => (i.placeholder || '').includes('ALL MAD DISTANCES'));
+                  const setIn = (el, val) => {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                    setter.call(el, val);
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  };
+                  if (titleIn) setIn(titleIn, 'SUBSTATION MAD DISTANCES');
+                  if (ta) {
+                    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+                    setter.call(ta, [
+                      '0.3 - 0.75 kV, 10 ft 0 in, Avoid Contact, Avoid Contact',
+                      '4 kV, 10 ft 0 in, 2 ft 2 in, 2 ft 3 in',
+                      '12 kV, 10 ft 0 in, 2 ft 3 in, 2 ft 4 in',
+                      '34.5 kV, 10 ft 0 in, 2 ft 7 in, 2 ft 10 in',
+                      '69 kV, 15 ft 0 in, 3 ft 4 in, 3 ft 11 in',
+                      '138 kV, 15 ft 0 in, 3 ft 7 in, 5 ft 0 in',
+                      '161 kV, 15 ft 0 in, 4 ft 0 in, 5 ft 8 in',
+                      '230 kV, 20 ft 0 in, 5 ft 3 in, 7 ft 6 in',
+                      '345 kV, 20 ft 0 in, 8 ft 6 in, 12 ft 0 in',
+                      '765 kV, 45 ft 0 in, 15 ft 0 in, 21 ft 0 in',
+                    ].join('\\n'));
+                    ta.dispatchEvent(new Event('input', { bubbles: true }));
+                  }
+                })()
+                """
+            )
+            time.sleep(0.25)
+            cdp.eval_js(
+                """
+                (() => {
+                  const rep = Array.from(document.querySelectorAll('button')).find(b => /Replace Table with Pasted Rows/i.test(b.textContent || ''));
+                  if (rep) rep.click();
+                })()
+                """
+            )
+            time.sleep(0.3)
+            assert_no_overflow("Mobile 390x844 — SettingsModal (10-Row Multi-Column MAD Table)")
+            cdp.eval_js(
+                """
+                (() => {
+                  const close = Array.from(document.querySelectorAll('button')).find(b => /Done|Close/i.test(b.textContent || b.getAttribute('aria-label') || ''));
+                  if (close) close.click();
+                })()
+                """
+            )
+            time.sleep(0.4)
+            # Mark All MAD Distances Reviewed w/ Crew = Yes on the 10-row stress test
+            cdp.eval_js(
+                """
+                (() => {
+                  const grp = document.querySelector('[aria-label="All MAD Distances Reviewed with Crew"]');
+                  if (grp) {
+                    const yesBtn = Array.from(grp.querySelectorAll('button')).find(b => b.textContent && b.textContent.trim() === 'Yes');
+                    if (yesBtn) yesBtn.click();
+                  }
+                })()
+                """
+            )
+            time.sleep(0.3)
+            assert_no_overflow("Mobile 390x844 — Job Brief (10-Row Multi-Column MAD Preview)")
+            cdp.screenshot(out_dir / "03b_mobile_job_brief_10row_mad.png")
+
+            cdp.eval_js("window.__CAPTURED_PDFS__ = [];")
+            jb_export2 = cdp.eval_js(
+                """
+                (() => {
+                  const btn = Array.from(document.querySelectorAll('button')).find(b => /Export 2-Page Job Brief PDF/i.test(b.textContent || ''));
+                  if (!btn) return false;
+                  btn.click();
+                  return true;
+                })()
+                """
+            )
+            assert jb_export2, "Export 2-Page Job Brief PDF button not found (10-row stress)!"
+            time.sleep(1.2)
+            jb_pdfs2 = cdp.eval_js("window.__CAPTURED_PDFS__")
+            assert len(jb_pdfs2) >= 1, "No 10-row Job Brief PDF blob captured!"
+            jb_bytes2 = base64.b64decode(jb_pdfs2[-1]["base64"])
+            assert jb_bytes2.startswith(b"%PDF-"), "10-row Job Brief export is not a valid %PDF-"
+            jb_pages2 = count_pdf_pages_raw(jb_bytes2)
+            assert jb_pages2 == 2, f"Job Brief (10-row multi-col) PDF expected STRICTLY 2 pages, got {jb_pages2}"
+            jb_pdf_stress_path = out_dir / "job_brief_10row_multicol_2page.pdf"
+            jb_pdf_stress_path.write_bytes(jb_bytes2)
+            print(f"[PASS] Exported 10-row Multi-Col Job Brief PDF: {len(jb_bytes2)} bytes, {jb_pages2} pages -> {jb_pdf_stress_path}")
 
             # Switch to Tab 2: Drone Pre-Flight
             cdp.eval_js(
@@ -999,11 +1150,12 @@ def main() -> int:
         finally:
             cdp.close()
 
-        # Render EVERY page of BOTH exported PDFs to PNG for visual inspection!
-        jb_pngs = render_pdf_pages_to_pngs(jb_pdf_path, out_dir / "pdf_job_brief", 2, browser_exe)
+        # Render EVERY page of ALL exported PDFs (6-row OSHA 2-page, 10-row multi-col 2-page, Drone 1-page) to PNG!
+        jb_pngs = render_pdf_pages_to_pngs(jb_pdf_path, out_dir / "pdf_job_brief_6row_osha", 2, browser_exe)
+        jb_stress_pngs = render_pdf_pages_to_pngs(jb_pdf_stress_path, out_dir / "pdf_job_brief_10row_multicol", 2, browser_exe)
         uas_pngs = render_pdf_pages_to_pngs(uas_pdf_path, out_dir / "pdf_drone_preflight", 1, browser_exe)
         print("[PASS] Rendered PDF page images:")
-        for p in jb_pngs + uas_pngs:
+        for p in jb_pngs + jb_stress_pngs + uas_pngs:
             print(f"       {p}")
     finally:
         proc.terminate()

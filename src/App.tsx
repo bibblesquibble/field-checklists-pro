@@ -163,7 +163,7 @@ export default function App() {
       <main className="mx-auto w-full max-w-5xl flex-1 px-2.5 sm:px-4 py-3 pb-8 fcp-safe-bottom">
         {activeTab === 'brief' ? (
           <section id="panel-brief" role="tabpanel" aria-labelledby="tab-brief">
-            <JobBriefingTab />
+            <JobBriefingTab onOpenSettings={() => setSettingsOpen(true)} />
           </section>
         ) : (
           <section id="panel-uas" role="tabpanel" aria-labelledby="tab-uas">

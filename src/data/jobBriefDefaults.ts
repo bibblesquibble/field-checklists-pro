@@ -11,17 +11,129 @@ import type {
   QualityReviewBlock,
   RiskRowState,
   SiteContextOption,
+  TemplateConfig,
 } from '../types/fieldChecklists';
 
 export const SUBSTATION_ENERGY_NOTE =
   "ACTIVE SUBSTATION — OBSERVE MAD / DON'T TOUCH ANYTHING / WEAR FR LONG SLEEVES";
 export const SUBSTATION_STAR_NOTE = "OBSERVE MAD — DON'T TOUCH ANYTHING";
 export const SUBSTATION_MAD_DEFAULT = '10 ft 0 in (Unqualified / Survey Default)';
+export const SUBSTATION_ALL_MAD_TEXT = 'ALL MAD DISTANCES (See Table Below)';
 
 export const DEFAULT_ERP_RESCUE_NOTE = 'GET TO TRUCK & DIAL 911';
 export const DEFAULT_STAR_NOTE = 'AVOID SLIPS, TRIPS & FALLS';
 export const DEFAULT_ERROR_TRAPS_NOTE =
   'PACE YOURSELF, TAKE BREAKS — MONITOR FOR CHANGING CONDITIONS & REASSESS AS NECESSARY';
+
+/**
+ * Public verified federal 29 CFR 1926.1408 Table A baseline (conservative
+ * equipment / unqualified clearance). Offered ONLY as an opt-in preset button
+ * in Setup — never forced as a proprietary utility table.
+ */
+export const OSHA_TABLE_A_UNQUALIFIED_BASELINE: MadTableRow[] = [
+  {
+    voltageLabel: 'Up to 50 kV',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+  {
+    voltageLabel: 'Over 50 to 200 kV',
+    madText: '15 ft 0 in',
+    unqualifiedText: '15 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+  {
+    voltageLabel: 'Over 200 to 350 kV',
+    madText: '20 ft 0 in',
+    unqualifiedText: '20 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+  {
+    voltageLabel: 'Over 350 to 500 kV',
+    madText: '25 ft 0 in',
+    unqualifiedText: '25 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+  {
+    voltageLabel: 'Over 500 to 750 kV',
+    madText: '35 ft 0 in',
+    unqualifiedText: '35 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+  {
+    voltageLabel: 'Over 750 to 1,000 kV',
+    madText: '45 ft 0 in',
+    unqualifiedText: '45 ft 0 in',
+    notes: 'OSHA 1926.1408 Table A',
+  },
+];
+
+export function formatCompactMadSummary(rows: MadTableRow[]): string {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  return rows
+    .map((row) => {
+      const voltage = (row.voltageLabel || '').trim();
+      const primary = (row.unqualifiedText || '').trim() || (row.madText || '').trim();
+      const pg = (row.phaseToGroundText || '').trim();
+      const pp = (row.phaseToPhaseText || '').trim();
+      const detailParts: string[] = [];
+      if (primary) detailParts.push(primary);
+      if (pg) detailParts.push(`P-G ${pg}`);
+      if (pp) detailParts.push(`P-P ${pp}`);
+      const detail = detailParts.join(' / ');
+      if (!voltage && !detail) return '';
+      if (!voltage) return detail;
+      if (!detail) return voltage;
+      return `${voltage}: ${detail}`;
+    })
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function parseMadRowsFromDelimitedText(raw: string): MadTableRow[] {
+  const lines = String(raw ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const parsed: MadTableRow[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    // Support tab-delimited (spreadsheet paste) or comma-delimited CSV
+    const delimiter = line.includes('\t') ? '\t' : ',';
+    const cells = line
+      .split(delimiter)
+      .map((c) => c.trim().replace(/^"(.*)"$/, '$1').trim());
+
+    if (cells.length < 2) continue;
+    const voltageLabel = cells[0];
+    const primaryMad = cells[1];
+    if (!voltageLabel && !primaryMad) continue;
+
+    // Skip obvious header row on line 0
+    if (
+      i === 0 &&
+      /^voltage/i.test(voltageLabel) &&
+      /(mad|unqual|clearance|distance)/i.test(primaryMad)
+    ) {
+      continue;
+    }
+
+    const row: MadTableRow = {
+      voltageLabel,
+      madText: primaryMad,
+    };
+    if (cells[2]) row.phaseToGroundText = cells[2];
+    if (cells[3]) row.phaseToPhaseText = cells[3];
+    if (cells[4]) row.notes = cells[4];
+    if (row.phaseToGroundText || row.phaseToPhaseText) {
+      row.unqualifiedText = primaryMad;
+    }
+    parsed.push(row);
+  }
+  return parsed;
+}
 
 export const DEFAULT_MAD_TABLE: MadTableRow[] = [
   {
@@ -390,6 +502,9 @@ export function createDefaultJobBrief(
     activePreset: 'topo',
     siteContext: 'standard',
     siteContextOther: '',
+    includeAllMadDistances: false,
+    allMadReviewed: 'PENDING',
+    substationAutoSetIncludeAllMad: false,
     supervisorId: '',
     supervisorName: '',
     supervisorPhone: '',
@@ -481,13 +596,27 @@ export function applySiteContextModifier(
       };
     });
 
-    const madIsEmptyOrDefault =
-      !current.zop.madRequirements.trim() ||
-      current.zop.madRequirements.trim() === SUBSTATION_MAD_DEFAULT;
+    const trimmedMad = current.zop.madRequirements.trim();
+    const madIsAutoReplaceable =
+      !trimmedMad ||
+      /^n\/a(\s*\(non-energized\))?$/i.test(trimmedMad) ||
+      trimmedMad === SUBSTATION_MAD_DEFAULT ||
+      trimmedMad === SUBSTATION_ALL_MAD_TEXT;
+
+    const alreadyManuallyEnabled =
+      current.includeAllMadDistances === true && current.substationAutoSetIncludeAllMad !== true;
+
+    const nextAllMadReviewed =
+      current.siteContext === 'activeSubstation' && current.allMadReviewed
+        ? current.allMadReviewed
+        : 'PENDING';
 
     return {
       ...current,
       siteContext: 'activeSubstation',
+      includeAllMadDistances: true,
+      substationAutoSetIncludeAllMad: alreadyManuallyEnabled ? false : true,
+      allMadReviewed: nextAllMadReviewed,
       ppe: {
         ...current.ppe,
         baseFr: true,
@@ -495,8 +624,8 @@ export function applySiteContextModifier(
       },
       zop: {
         ...current.zop,
-        madRequirements: madIsEmptyOrDefault
-          ? SUBSTATION_MAD_DEFAULT
+        madRequirements: madIsAutoReplaceable
+          ? SUBSTATION_ALL_MAD_TEXT
           : current.zop.madRequirements,
       },
       starDetails: appendInlineNote(current.starDetails, SUBSTATION_STAR_NOTE, ' · '),
@@ -527,14 +656,26 @@ export function applySiteContextModifier(
     };
   });
 
-  const nextMad =
-    current.zop.madRequirements.trim() === SUBSTATION_MAD_DEFAULT
-      ? ''
-      : current.zop.madRequirements;
+  const autoSetIncludeAllMad = current.substationAutoSetIncludeAllMad === true;
+  const nextIncludeAllMad = autoSetIncludeAllMad ? false : Boolean(current.includeAllMadDistances);
+  const nextSubstationAutoSet = false;
+
+  const trimmedMad = current.zop.madRequirements.trim();
+  const isAutoFilledMad =
+    trimmedMad === SUBSTATION_MAD_DEFAULT || trimmedMad === SUBSTATION_ALL_MAD_TEXT;
+  const nextMad = isAutoFilledMad
+    ? autoSetIncludeAllMad
+      ? current.zop.masterNa
+        ? 'N/A (Non-Energized)'
+        : ''
+      : ''
+    : current.zop.madRequirements;
 
   return {
     ...current,
     siteContext,
+    includeAllMadDistances: nextIncludeAllMad,
+    substationAutoSetIncludeAllMad: nextSubstationAutoSet,
     ppe: {
       ...current.ppe,
       baseFr: false,
@@ -547,6 +688,22 @@ export function applySiteContextModifier(
     starDetails: removeInlineNote(current.starDetails, SUBSTATION_STAR_NOTE),
     riskRows: nextRiskRows,
   };
+}
+
+export function applySiteContextChange(
+  brief: JobBriefingData,
+  nextContext: SiteContextOption,
+  otherText?: string,
+  _template?: Partial<TemplateConfig>
+): JobBriefingData {
+  const updated = applySiteContextModifier(brief, nextContext);
+  if (otherText !== undefined) {
+    return {
+      ...updated,
+      siteContextOther: otherText,
+    };
+  }
+  return updated;
 }
 
 const PRESET_ROW_OVERRIDES: Record<
@@ -673,6 +830,7 @@ export function sanitizeBriefForDuplicate(
     date: todayYmd,
     walkDownComplete: 'PENDING',
     erpVerified: 'PENDING',
+    allMadReviewed: 'PENDING',
     safetyForLifeDiscussed: false,
     crewRows: source.crewRows.map((row) => ({
       ...row,

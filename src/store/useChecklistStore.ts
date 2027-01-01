@@ -71,6 +71,9 @@ export const DEFAULT_TEMPLATE_CONFIG: TemplateConfig = {
   briefDispatchPhone: '',
   briefLegalFooter: '',
   madLookupTable: DEFAULT_MAD_TABLE.map((row) => ({ ...row })),
+  madTableTitle: '',
+  madTableEffectiveDate: '',
+  madTableSourceNote: '',
 };
 
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
@@ -185,13 +188,34 @@ function mergeTemplate(
       typeof incoming.briefLegalFooter === 'string'
         ? incoming.briefLegalFooter
         : base.briefLegalFooter,
-    madLookupTable:
-      Array.isArray(incoming.madLookupTable) && incoming.madLookupTable.length > 0
-        ? incoming.madLookupTable.map((row) => ({
-            voltageLabel: String(row.voltageLabel ?? ''),
-            madText: String(row.madText ?? ''),
-          }))
-        : base.madLookupTable,
+    madLookupTable: Array.isArray(incoming.madLookupTable)
+      ? incoming.madLookupTable.map((row) => ({
+          voltageLabel: String(row.voltageLabel ?? ''),
+          madText: String(row.madText ?? ''),
+          ...(typeof row.unqualifiedText === 'string' && row.unqualifiedText.trim()
+            ? { unqualifiedText: row.unqualifiedText }
+            : {}),
+          ...(typeof row.phaseToGroundText === 'string' && row.phaseToGroundText.trim()
+            ? { phaseToGroundText: row.phaseToGroundText }
+            : {}),
+          ...(typeof row.phaseToPhaseText === 'string' && row.phaseToPhaseText.trim()
+            ? { phaseToPhaseText: row.phaseToPhaseText }
+            : {}),
+          ...(typeof row.notes === 'string' && row.notes.trim() ? { notes: row.notes } : {}),
+        }))
+      : base.madLookupTable,
+    madTableTitle:
+      typeof incoming.madTableTitle === 'string'
+        ? incoming.madTableTitle
+        : base.madTableTitle ?? '',
+    madTableEffectiveDate:
+      typeof incoming.madTableEffectiveDate === 'string'
+        ? incoming.madTableEffectiveDate
+        : base.madTableEffectiveDate ?? '',
+    madTableSourceNote:
+      typeof incoming.madTableSourceNote === 'string'
+        ? incoming.madTableSourceNote
+        : base.madTableSourceNote ?? '',
   };
 }
 

@@ -15,6 +15,7 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Settings,
   ShieldAlert,
   Trash2,
   Unlock,
@@ -246,7 +247,11 @@ function QualityReviewCard({
   );
 }
 
-export function JobBriefingTab() {
+export interface JobBriefingTabProps {
+  onOpenSettings?: () => void;
+}
+
+export function JobBriefingTab({ onOpenSettings }: JobBriefingTabProps = {}) {
   const {
     brief,
     profile,
@@ -275,10 +280,14 @@ export function JobBriefingTab() {
   const [altNote, setAltNote] = useState('');
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
+  const configuredMadTable = profile.template.madLookupTable;
   const madTable =
-    profile.template.madLookupTable.length > 0
-      ? profile.template.madLookupTable
-      : DEFAULT_MAD_TABLE;
+    configuredMadTable.length > 0 ? configuredMadTable : DEFAULT_MAD_TABLE;
+  const showMadPreviewCard =
+    brief.includeAllMadDistances === true || brief.siteContext === 'activeSubstation';
+  const hasMadPgCol = configuredMadTable.some((r) => Boolean(r.phaseToGroundText?.trim()));
+  const hasMadPpCol = configuredMadTable.some((r) => Boolean(r.phaseToPhaseText?.trim()));
+  const hasMadNotesCol = configuredMadTable.some((r) => Boolean(r.notes?.trim()));
 
   const redStopActive = useMemo(() => isBriefRedStopActive(brief), [brief]);
   const redStopRows = useMemo(() => getBriefRedStopRows(brief), [brief]);
@@ -1258,7 +1267,7 @@ export function JobBriefingTab() {
 
             {brief.siteContext === 'activeSubstation' && (
               <p className="mt-1.5 rounded-lg border border-amber-400 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-950">
-                FR Clothing, Work Gloves, 10 ft MAD &amp; Substation Energy/STAR notes applied.
+                FR Clothing, Work Gloves, Full MAD Table &amp; Substation Energy/STAR notes applied.
               </p>
             )}
 
@@ -1274,7 +1283,251 @@ export function JobBriefingTab() {
                 className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
               />
             )}
+
+            <label className="mt-2 flex min-h-[44px] cursor-pointer items-center gap-2.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 hover:bg-slate-100">
+              <input
+                type="checkbox"
+                aria-label="Include All MAD Distances on Job Brief (Page 1 Table)"
+                checked={brief.includeAllMadDistances === true}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  updateBrief((p) => ({
+                    ...p,
+                    includeAllMadDistances: checked,
+                    substationAutoSetIncludeAllMad: false,
+                    allMadReviewed: checked ? p.allMadReviewed ?? 'PENDING' : p.allMadReviewed,
+                  }));
+                }}
+                className="h-5 w-5 shrink-0 rounded border-slate-400 accent-[#0f1f38]"
+              />
+              <span className="text-xs font-bold leading-snug text-slate-900">
+                Include All MAD Distances on Job Brief (Page 1 Table)
+              </span>
+            </label>
           </div>
+
+          {showMadPreviewCard && (
+            <div
+              data-testid="substation-mad-preview-card"
+              className="sm:col-span-2 lg:col-span-3 rounded-xl border-2 border-[#0f1f38] bg-slate-50 overflow-hidden shadow-sm"
+            >
+              {/* Card Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0f1f38] px-3.5 py-2.5 text-white">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Zap className="h-4 w-4 shrink-0 text-amber-300" />
+                    <h3 className="text-sm font-extrabold uppercase tracking-wide break-words">
+                      {profile.template.madTableTitle?.trim() || 'Substation MAD Distances'}
+                    </h3>
+                    {profile.template.madTableEffectiveDate?.trim() && (
+                      <span className="rounded bg-amber-400 px-2 py-0.5 text-[11px] font-extrabold text-slate-950">
+                        {profile.template.madTableEffectiveDate.trim()}
+                      </span>
+                    )}
+                  </div>
+                  {profile.template.madTableSourceNote?.trim() && (
+                    <p className="mt-0.5 text-xs text-slate-200 break-words">
+                      {profile.template.madTableSourceNote.trim()}
+                    </p>
+                  )}
+                </div>
+                {onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-lg border border-white/30 bg-white/10 px-3 text-xs font-bold text-white hover:bg-white/20"
+                  >
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
+                    <span>Edit MAD Table</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="p-3 space-y-3">
+                {configuredMadTable.length === 0 ? (
+                  <div
+                    role="alert"
+                    data-testid="mad-table-empty-warning"
+                    className="rounded-lg border-2 border-amber-500 bg-amber-50 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-start gap-2.5 text-amber-950">
+                      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                      <p className="text-xs sm:text-sm font-bold leading-snug">
+                        MAD table is empty! Open Setup &rarr; MAD Table to load your official
+                        substation MAD distances before printing.
+                      </p>
+                    </div>
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-amber-600 px-3.5 text-xs font-extrabold text-white hover:bg-amber-700"
+                      >
+                        <Settings className="h-4 w-4 shrink-0" />
+                        <span>Open Setup &rarr; MAD Table</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {/* Mobile-friendly responsive stacked cards on narrow screens (< sm), crisp table on sm+ */}
+                    <div className="grid grid-cols-1 gap-1.5 sm:hidden">
+                      {configuredMadTable.map((row, idx) => {
+                        const primaryMad =
+                          row.unqualifiedText?.trim() || row.madText?.trim() || '--';
+                        return (
+                          <div
+                            key={`${row.voltageLabel}-${idx}`}
+                            className={`rounded-lg border border-slate-200 px-3 py-2 text-xs ${
+                              idx % 2 === 1 ? 'bg-slate-100/80' : 'bg-white'
+                            }`}
+                          >
+                            <div className="flex items-baseline justify-between gap-2">
+                              <span className="font-extrabold text-[#0f1f38] break-words">
+                                {row.voltageLabel || '--'}
+                              </span>
+                              <span className="font-bold text-slate-900 text-right break-words">
+                                {primaryMad}
+                              </span>
+                            </div>
+                            {(row.phaseToGroundText?.trim() || row.phaseToPhaseText?.trim()) && (
+                              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-700">
+                                {row.phaseToGroundText?.trim() && (
+                                  <span>
+                                    <strong>Qual. P-G:</strong> {row.phaseToGroundText.trim()}
+                                  </span>
+                                )}
+                                {row.phaseToPhaseText?.trim() && (
+                                  <span>
+                                    <strong>Qual. P-P:</strong> {row.phaseToPhaseText.trim()}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {row.notes?.trim() && (
+                              <div className="mt-0.5 text-[11px] text-slate-600 break-words">
+                                {row.notes.trim()}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="hidden sm:block rounded-lg border border-slate-300 bg-white overflow-hidden">
+                      <table className="w-full table-fixed border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-slate-200/80 text-left text-[11px] font-extrabold uppercase tracking-wide text-[#0f1f38]">
+                            <th className="px-2.5 py-1.5 border-b border-slate-300">Voltage</th>
+                            <th className="px-2.5 py-1.5 border-b border-slate-300">
+                              {hasMadPgCol || hasMadPpCol ? 'Unqual / Primary' : 'MAD Distance'}
+                            </th>
+                            {hasMadPgCol && (
+                              <th className="px-2.5 py-1.5 border-b border-slate-300">Qual. P-G</th>
+                            )}
+                            {hasMadPpCol && (
+                              <th className="px-2.5 py-1.5 border-b border-slate-300">Qual. P-P</th>
+                            )}
+                            {hasMadNotesCol && (
+                              <th className="px-2.5 py-1.5 border-b border-slate-300">Notes</th>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {configuredMadTable.map((row, idx) => {
+                            const primaryMad =
+                              row.unqualifiedText?.trim() || row.madText?.trim() || '--';
+                            return (
+                              <tr
+                                key={`${row.voltageLabel}-${idx}`}
+                                className={idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}
+                              >
+                                <td className="px-2.5 py-1.5 border-b border-slate-200 font-bold text-[#0f1f38] break-words">
+                                  {row.voltageLabel || '--'}
+                                </td>
+                                <td className="px-2.5 py-1.5 border-b border-slate-200 font-semibold text-slate-900 break-words">
+                                  {primaryMad}
+                                </td>
+                                {hasMadPgCol && (
+                                  <td className="px-2.5 py-1.5 border-b border-slate-200 text-slate-800 break-words">
+                                    {row.phaseToGroundText?.trim() || '--'}
+                                  </td>
+                                )}
+                                {hasMadPpCol && (
+                                  <td className="px-2.5 py-1.5 border-b border-slate-200 text-slate-800 break-words">
+                                    {row.phaseToPhaseText?.trim() || '--'}
+                                  </td>
+                                )}
+                                {hasMadNotesCol && (
+                                  <td className="px-2.5 py-1.5 border-b border-slate-200 text-slate-600 break-words">
+                                    {row.notes?.trim() || ''}
+                                  </td>
+                                )}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                {/* Deliberate Crew Review Check (Pending | Yes | N/A — NEVER auto-checked!) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2">
+                  <div className="min-w-0">
+                    <span className="block text-xs sm:text-sm font-extrabold text-slate-900">
+                      All MAD Distances Reviewed w/ Crew
+                    </span>
+                    <span className="block text-[11px] font-semibold text-slate-600">
+                      Deliberate crew sign-off printed on Page 1 MAD header bar
+                    </span>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    role="group"
+                    aria-label="All MAD Distances Reviewed with Crew"
+                  >
+                    {(
+                      [
+                        {
+                          val: 'PENDING' as YesNa,
+                          label: 'Pending',
+                          activeClass: 'border-amber-600 bg-amber-100 text-amber-950',
+                        },
+                        {
+                          val: 'YES' as YesNa,
+                          label: 'Yes',
+                          activeClass: 'border-emerald-700 bg-emerald-700 text-white',
+                        },
+                        {
+                          val: 'NA' as YesNa,
+                          label: 'N/A',
+                          activeClass: 'border-slate-700 bg-slate-700 text-white',
+                        },
+                      ] as const
+                    ).map(({ val, label, activeClass }) => {
+                      const active = (brief.allMadReviewed ?? 'PENDING') === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => updateBrief((p) => ({ ...p, allMadReviewed: val }))}
+                          aria-pressed={active}
+                          className={`min-h-[44px] min-w-[64px] rounded-lg border px-3 text-xs font-extrabold transition-colors ${
+                            active
+                              ? activeClass
+                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 

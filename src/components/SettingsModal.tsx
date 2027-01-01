@@ -1,14 +1,22 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  ClipboardPaste,
   Download,
   Image as ImageIcon,
   Plus,
   RotateCcw,
+  ShieldAlert,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import { DEFAULT_MAD_TABLE } from '../data/jobBriefDefaults';
+import {
+  DEFAULT_MAD_TABLE,
+  OSHA_TABLE_A_UNQUALIFIED_BASELINE,
+  parseMadRowsFromDelimitedText,
+} from '../data/jobBriefDefaults';
 import { FLIGHT_MODE_OPTIONS } from '../data/uasDefaults';
 import { getLocalDateYmd } from '../services/locationWeather';
 import { processCompanyLogo } from '../services/logoProcessor';
@@ -106,7 +114,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     defaultRthFt: '200',
   });
 
-  const [newMad, setNewMad] = useState<MadTableRow>({ voltageLabel: '', madText: '' });
+  const [newMad, setNewMad] = useState<MadTableRow>({
+    voltageLabel: '',
+    madText: '',
+    phaseToGroundText: '',
+    phaseToPhaseText: '',
+    notes: '',
+  });
+  const [confirmOshaLoad, setConfirmOshaLoad] = useState(false);
+  const [showMadPasteBox, setShowMadPasteBox] = useState(false);
+  const [madPasteText, setMadPasteText] = useState('');
+  const [madStatus, setMadStatus] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const templateInputRef = useRef<HTMLInputElement | null>(null);
@@ -238,21 +256,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   };
 
   const handleUpdateMadRow = (index: number, patch: Partial<MadTableRow>) => {
-    const next = template.madLookupTable.map((row, i) =>
-      i === index ? { ...row, ...patch } : row,
-    );
+    const next = template.madLookupTable.map((row, i) => {
+      if (i !== index) return row;
+      const merged: MadTableRow = { ...row, ...patch };
+      if (patch.madText !== undefined && patch.unqualifiedText === undefined) {
+        merged.unqualifiedText = patch.madText;
+      }
+      return merged;
+    });
+    updateTemplate({ madLookupTable: next });
+  };
+
+  const handleMoveMadRow = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= template.madLookupTable.length) return;
+    const next = [...template.madLookupTable];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
     updateTemplate({ madLookupTable: next });
   };
 
   const handleAddMadRow = () => {
     if (!newMad.voltageLabel.trim() || !newMad.madText.trim()) return;
+    const primary = newMad.madText.trim();
+    const row: MadTableRow = {
+      voltageLabel: newMad.voltageLabel.trim(),
+      madText: primary,
+      ...(newMad.phaseToGroundText?.trim()
+        ? { phaseToGroundText: newMad.phaseToGroundText.trim(), unqualifiedText: primary }
+        : {}),
+      ...(newMad.phaseToPhaseText?.trim()
+        ? { phaseToPhaseText: newMad.phaseToPhaseText.trim(), unqualifiedText: primary }
+        : {}),
+      ...(newMad.notes?.trim() ? { notes: newMad.notes.trim() } : {}),
+    };
     updateTemplate({
-      madLookupTable: [
-        ...template.madLookupTable,
-        { voltageLabel: newMad.voltageLabel.trim(), madText: newMad.madText.trim() },
-      ],
+      madLookupTable: [...template.madLookupTable, row],
     });
-    setNewMad({ voltageLabel: '', madText: '' });
+    setNewMad({
+      voltageLabel: '',
+      madText: '',
+      phaseToGroundText: '',
+      phaseToPhaseText: '',
+      notes: '',
+    });
+    setMadStatus(`Added MAD row: ${row.voltageLabel}`);
   };
 
   const handleRemoveMadRow = (index: number) => {
@@ -265,6 +313,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     updateTemplate({
       madLookupTable: DEFAULT_MAD_TABLE.map((row) => ({ ...row })),
     });
+    setConfirmOshaLoad(false);
+    setMadStatus('MAD table reset to default rows.');
+  };
+
+  const handleLoadOshaBaseline = () => {
+    updateTemplate({
+      madLookupTable: OSHA_TABLE_A_UNQUALIFIED_BASELINE.map((row) => ({ ...row })),
+      madTableTitle: template.madTableTitle?.trim() || 'OSHA 1926.1408 Table A (Unqualified)',
+      madTableSourceNote:
+        template.madTableSourceNote?.trim() || '29 CFR 1926.1408 Table A — Verify utility MAD card',
+    });
+    setConfirmOshaLoad(false);
+    setMadStatus(
+      'Loaded 6-row OSHA 29 CFR 1926.1408 Table A baseline. Verify against your official utility MAD card.',
+    );
+  };
+
+  const handleImportPastedMadRows = (mode: 'replace' | 'append') => {
+    const parsed = parseMadRowsFromDelimitedText(madPasteText);
+    if (parsed.length === 0) {
+      setMadStatus('No valid rows detected. Format: Voltage, Unqual/Primary MAD [, Qual P-G, Qual P-P, Notes]');
+      return;
+    }
+    const nextRows =
+      mode === 'replace' ? parsed : [...template.madLookupTable, ...parsed];
+    updateTemplate({ madLookupTable: nextRows });
+    setMadPasteText('');
+    setShowMadPasteBox(false);
+    setMadStatus(
+      `${mode === 'replace' ? 'Replaced table with' : 'Appended'} ${parsed.length} row(s).`,
+    );
   };
 
   return (
@@ -984,79 +1063,304 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           </section>
 
           {/* 7. Editable Voltage -> MAD Lookup Table */}
-          <section className="rounded-xl border border-slate-300 bg-slate-50/70 p-3.5 space-y-3">
+          <section
+            id="settings-mad-table"
+            className="rounded-xl border border-slate-300 bg-slate-50/70 p-3.5 space-y-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold uppercase tracking-wide text-[#0f1f38]">
-                7. Voltage → MAD Lookup Table
+                7. Voltage → MAD Lookup Table ({template.madLookupTable.length} rows)
               </h3>
-              <button
-                type="button"
-                onClick={handleResetMadTable}
-                className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Reset Defaults</span>
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmOshaLoad((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-lg bg-amber-100 border border-amber-500 hover:bg-amber-200 text-xs font-extrabold text-amber-950 inline-flex items-center gap-1.5"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  <span>Load OSHA 1926.1408 Table A Baseline</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMadPasteBox((v) => !v)}
+                  className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                  <span>Paste Rows (CSV / Tab)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetMadTable}
+                  className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>Reset Defaults</span>
+                </button>
+              </div>
             </div>
 
+            {confirmOshaLoad && (
+              <div className="rounded-lg border-2 border-amber-500 bg-amber-50 p-3 space-y-2">
+                <p className="text-xs font-bold text-amber-950 leading-snug">
+                  Public conservative unqualified equipment baseline (29 CFR 1926.1408 Table A) —
+                  verify &amp; replace with your utility&apos;s official Jan 1 MAD table if
+                  different! Loading replaces current rows.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleLoadOshaBaseline}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
+                  >
+                    Confirm Load OSHA Baseline (6 Rows)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmOshaLoad(false)}
+                    className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showMadPasteBox && (
+              <div className="rounded-lg border border-sky-300 bg-sky-50/70 p-3 space-y-2">
+                <div className="text-xs font-bold text-sky-950">
+                  Paste rows from Excel, Google Sheets, or CSV (one row per line):
+                  <span className="block font-mono text-[11px] font-normal text-slate-700 mt-0.5">
+                    Voltage, Unqual / Primary MAD [, Qual P-G [, Qual P-P [, Notes]]]
+                  </span>
+                </div>
+                <textarea
+                  rows={4}
+                  aria-label="Paste MAD rows CSV or Tab delimited"
+                  value={madPasteText}
+                  onChange={(e) => setMadPasteText(e.target.value)}
+                  placeholder={'138 kV, 15 ft 0 in, 3 ft 6 in, 4 ft 11 in\n345 kV, 20 ft 0 in, 8 ft 6 in, 12 ft 0 in'}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleImportPastedMadRows('replace')}
+                    disabled={!madPasteText.trim()}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[#0f1f38] text-white text-xs font-extrabold disabled:opacity-40"
+                  >
+                    Replace Table with Pasted Rows
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleImportPastedMadRows('append')}
+                    disabled={!madPasteText.trim()}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-white border border-[#0f1f38] text-[#0f1f38] text-xs font-extrabold disabled:opacity-40"
+                  >
+                    Append Pasted Rows
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMadPasteBox(false)}
+                    className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {madStatus && (
+              <div className="rounded-lg bg-sky-50 border border-sky-300 px-3 py-2 text-xs font-semibold text-sky-950">
+                {madStatus}
+              </div>
+            )}
+
+            {/* Optional Table Metadata Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">
+                  MAD Table Title
+                </span>
+                <input
+                  type="text"
+                  value={template.madTableTitle ?? ''}
+                  onChange={(e) => updateTemplate({ madTableTitle: e.target.value })}
+                  placeholder="ALL MAD DISTANCES"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">
+                  Effective Date Label
+                </span>
+                <input
+                  type="text"
+                  value={template.madTableEffectiveDate ?? ''}
+                  onChange={(e) => updateTemplate({ madTableEffectiveDate: e.target.value })}
+                  placeholder="Eff. 01/01/2027"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">
+                  Source / Policy Note
+                </span>
+                <input
+                  type="text"
+                  value={template.madTableSourceNote ?? ''}
+                  onChange={(e) => updateTemplate({ madTableSourceNote: e.target.value })}
+                  placeholder="Verify current utility MAD card"
+                  className="w-full min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+              </label>
+            </div>
+
+            {/* Editable Multi-Column Rows */}
             <div className="space-y-2">
               {template.madLookupTable.map((row, index) => (
                 <div
-                  key={`${row.voltageLabel}-${index}`}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white p-2 rounded-lg border border-slate-200"
+                  key={`mad-row-${index}`}
+                  className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-2"
                 >
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                    <input
+                      type="text"
+                      value={row.voltageLabel}
+                      onChange={(e) =>
+                        handleUpdateMadRow(index, { voltageLabel: e.target.value })
+                      }
+                      aria-label="Voltage Range"
+                      placeholder="Voltage (e.g. 138 kV)"
+                      className="sm:col-span-3 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs font-semibold"
+                    />
+                    <input
+                      type="text"
+                      value={row.unqualifiedText ?? row.madText}
+                      onChange={(e) =>
+                        handleUpdateMadRow(index, {
+                          madText: e.target.value,
+                          unqualifiedText: e.target.value,
+                        })
+                      }
+                      aria-label="Unqualified or Primary MAD"
+                      placeholder="Unqual / Primary MAD"
+                      className="sm:col-span-3 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={row.phaseToGroundText ?? ''}
+                      onChange={(e) =>
+                        handleUpdateMadRow(index, { phaseToGroundText: e.target.value })
+                      }
+                      aria-label="Qualified Phase-to-Ground MAD"
+                      placeholder="Qual. P-G (opt)"
+                      className="sm:col-span-2 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={row.phaseToPhaseText ?? ''}
+                      onChange={(e) =>
+                        handleUpdateMadRow(index, { phaseToPhaseText: e.target.value })
+                      }
+                      aria-label="Qualified Phase-to-Phase MAD"
+                      placeholder="Qual. P-P (opt)"
+                      className="sm:col-span-2 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs"
+                    />
+                    <div className="sm:col-span-2 flex items-center justify-end gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleMoveMadRow(index, -1)}
+                        disabled={index === 0}
+                        aria-label={`Move MAD row ${row.voltageLabel} up`}
+                        className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-30"
+                      >
+                        <ArrowUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveMadRow(index, 1)}
+                        disabled={index === template.madLookupTable.length - 1}
+                        aria-label={`Move MAD row ${row.voltageLabel} down`}
+                        className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-100 flex items-center justify-center disabled:opacity-30"
+                      >
+                        <ArrowDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveMadRow(index)}
+                        aria-label={`Remove MAD row ${row.voltageLabel}`}
+                        className="min-h-[44px] min-w-[44px] rounded-lg border border-red-300 text-red-700 hover:bg-red-50 flex items-center justify-center"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
                   <input
                     type="text"
-                    value={row.voltageLabel}
-                    onChange={(e) =>
-                      handleUpdateMadRow(index, { voltageLabel: e.target.value })
-                    }
-                    aria-label="Voltage Range"
-                    className="sm:col-span-5 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs font-semibold"
+                    value={row.notes ?? ''}
+                    onChange={(e) => handleUpdateMadRow(index, { notes: e.target.value })}
+                    aria-label="MAD Row Notes"
+                    placeholder="Optional note (e.g. Avoid contact / OSHA 1926.1408 Table A)"
+                    className="w-full min-h-[44px] px-2.5 rounded border border-slate-200 bg-slate-50/60 text-xs text-slate-700"
                   />
-                  <input
-                    type="text"
-                    value={row.madText}
-                    onChange={(e) => handleUpdateMadRow(index, { madText: e.target.value })}
-                    aria-label="Minimum Approach Distance"
-                    className="sm:col-span-6 min-h-[44px] px-2.5 rounded border border-slate-300 text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveMadRow(index)}
-                    aria-label={`Remove MAD row ${row.voltageLabel}`}
-                    className="sm:col-span-1 min-h-[44px] rounded-lg border border-red-300 text-red-700 hover:bg-red-50 flex items-center justify-center"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            {/* + Add Row Form */}
+            <div className="rounded-lg border border-dashed border-slate-300 bg-white/80 p-2.5 space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  value={newMad.voltageLabel}
+                  onChange={(e) => setNewMad((p) => ({ ...p, voltageLabel: e.target.value }))}
+                  placeholder="Voltage (e.g. 138 kV)"
+                  className="sm:col-span-3 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+                <input
+                  type="text"
+                  value={newMad.madText}
+                  onChange={(e) => setNewMad((p) => ({ ...p, madText: e.target.value }))}
+                  placeholder="Unqual / Primary MAD (e.g. 15 ft 0 in)"
+                  className="sm:col-span-3 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+                <input
+                  type="text"
+                  value={newMad.phaseToGroundText ?? ''}
+                  onChange={(e) =>
+                    setNewMad((p) => ({ ...p, phaseToGroundText: e.target.value }))
+                  }
+                  placeholder="Qual. P-G (optional)"
+                  className="sm:col-span-2 min-h-[44px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+                <input
+                  type="text"
+                  value={newMad.phaseToPhaseText ?? ''}
+                  onChange={(e) =>
+                    setNewMad((p) => ({ ...p, phaseToPhaseText: e.target.value }))
+                  }
+                  placeholder="Qual. P-P (optional)"
+                  className="sm:col-span-2 min-h-[44px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddMadRow}
+                  disabled={!newMad.voltageLabel.trim() || !newMad.madText.trim()}
+                  className="sm:col-span-2 min-h-[44px] px-3 rounded-lg bg-[#0f1f38] text-white text-xs font-bold inline-flex items-center justify-center gap-1 disabled:opacity-40"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Row</span>
+                </button>
+              </div>
               <input
                 type="text"
-                value={newMad.voltageLabel}
-                onChange={(e) => setNewMad((p) => ({ ...p, voltageLabel: e.target.value }))}
-                placeholder="Voltage Range (e.g. 69kV)"
-                className="sm:col-span-5 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm"
+                value={newMad.notes ?? ''}
+                onChange={(e) => setNewMad((p) => ({ ...p, notes: e.target.value }))}
+                placeholder="Optional note for new row..."
+                className="w-full min-h-[44px] px-3 rounded-lg border border-slate-200 bg-white text-xs"
               />
-              <input
-                type="text"
-                value={newMad.madText}
-                onChange={(e) => setNewMad((p) => ({ ...p, madText: e.target.value }))}
-                placeholder="MAD Requirement (e.g. 3 ft 3 in)"
-                className="sm:col-span-5 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm"
-              />
-              <button
-                type="button"
-                onClick={handleAddMadRow}
-                disabled={!newMad.voltageLabel.trim() || !newMad.madText.trim()}
-                className="sm:col-span-2 min-h-[44px] px-3 rounded-lg bg-[#0f1f38] text-white text-xs font-bold inline-flex items-center justify-center gap-1 disabled:opacity-40"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Row</span>
-              </button>
             </div>
           </section>
         </div>

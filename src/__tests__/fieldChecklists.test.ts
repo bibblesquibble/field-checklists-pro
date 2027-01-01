@@ -23,12 +23,16 @@ import {
   ENVIRONMENTAL_ITEMS,
   JOB_PRESETS,
   DEFAULT_MAD_TABLE,
+  OSHA_TABLE_A_UNQUALIFIED_BASELINE,
   SUBSTATION_ENERGY_NOTE,
   SUBSTATION_STAR_NOTE,
-  SUBSTATION_MAD_DEFAULT,
+  SUBSTATION_ALL_MAD_TEXT,
   createDefaultJobBrief,
   applyJobPreset,
   applySiteContextModifier,
+  applySiteContextChange,
+  formatCompactMadSummary,
+  parseMadRowsFromDelimitedText,
   sanitizeBriefForDuplicate,
 } from '../data/jobBriefDefaults';
 import {
@@ -288,10 +292,13 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       // Toggle Site / Substation -> activeSubstation
       const subBrief = applySiteContextModifier(brief, 'activeSubstation');
       expect(subBrief.siteContext).toBe('activeSubstation');
+      expect(subBrief.includeAllMadDistances).toBe(true);
+      expect(subBrief.substationAutoSetIncludeAllMad).toBe(true);
+      expect(subBrief.allMadReviewed).toBe('PENDING');
       expect(subBrief.ppe.baseFr).toBe(true);
       expect(subBrief.ppe.properWorkGloves).toBe(true);
-      expect(subBrief.zop.madRequirements).toBe(SUBSTATION_MAD_DEFAULT);
-      expect(subBrief.zop.madRequirements).toBe('10 ft 0 in (Unqualified / Survey Default)');
+      expect(subBrief.zop.madRequirements).toBe(SUBSTATION_ALL_MAD_TEXT);
+      expect(subBrief.zop.madRequirements).toBe('ALL MAD DISTANCES (See Table Below)');
 
       const subEnergyRow = subBrief.riskRows.find((r) => r.id === 'energySources')!;
       expect(subEnergyRow.after).toBe('MED');
@@ -301,18 +308,21 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(subBrief.starDetails).toContain(customStarNote);
       expect(subBrief.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
 
-      // Re-applying activeSubstation must not duplicate notes
+      // Re-applying activeSubstation must not duplicate notes or auto-sign review
       const subBriefAgain = applySiteContextModifier(subBrief, 'activeSubstation');
       const energyRowAgain = subBriefAgain.riskRows.find((r) => r.id === 'energySources')!;
       expect(energyRowAgain.mitigationNotes.split(SUBSTATION_ENERGY_NOTE).length - 1).toBe(1);
       expect(subBriefAgain.starDetails.split(SUBSTATION_STAR_NOTE).length - 1).toBe(1);
+      expect(subBriefAgain.allMadReviewed).toBe('PENDING');
 
-      // Toggle back to standard -> removes ONLY auto-added substation text/flags & ' · ' separator, preserves custom notes
+      // Toggle back to standard -> removes ONLY auto-added substation text/flags & resets includeAllMadDistances
       const reverted = applySiteContextModifier(subBriefAgain, 'standard');
       expect(reverted.siteContext).toBe('standard');
+      expect(reverted.includeAllMadDistances).toBe(false);
+      expect(reverted.substationAutoSetIncludeAllMad).toBe(false);
       expect(reverted.ppe.baseFr).toBe(false);
       expect(reverted.ppe.properWorkGloves).toBe(false);
-      expect(reverted.zop.madRequirements).toBe('');
+      expect(reverted.zop.madRequirements).toBe('N/A (Non-Energized)');
 
       const revEnergyRow = reverted.riskRows.find((r) => r.id === 'energySources')!;
       expect(revEnergyRow.after).toBe('LOW');
@@ -322,6 +332,18 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(reverted.starDetails).not.toContain(' · ');
       expect(reverted.starDetails).toContain(customStarNote);
       expect(reverted.starDetails).toContain('AVOID SLIPS, TRIPS & FALLS');
+
+      // Manual includeAllMadDistances toggle BEFORE Active Substation is preserved when reverting!
+      const manualOn = {
+        ...applyJobPreset(createDefaultJobBrief(), 'topo'),
+        includeAllMadDistances: true,
+        substationAutoSetIncludeAllMad: false,
+      };
+      const manualSub = applySiteContextChange(manualOn, 'activeSubstation');
+      expect(manualSub.includeAllMadDistances).toBe(true);
+      expect(manualSub.substationAutoSetIncludeAllMad).toBe(false);
+      const manualRev = applySiteContextChange(manualSub, 'standard');
+      expect(manualRev.includeAllMadDistances).toBe(true);
     });
 
     it('joins default STAR note and SUBSTATION_STAR_NOTE with middot separator and cleanly reverts', () => {
@@ -785,11 +807,24 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(parsed.lon).toBeCloseTo(-87.623177, 5);
     });
 
-    it('Private Team Template JSON import/export round-trips cleanly via store', () => {
+    it('Private Team Template JSON import/export round-trips cleanly via store (including multi-column MAD table & metadata)', () => {
       checklistStore.updateTemplate({
         companyName: 'Acme Field Survey LLC',
         briefFormCode: 'FORM-TEST-100 REV 1',
         briefDispatchPhone: '555-0100',
+        madTableTitle: 'SUBSTATION MAD DISTANCES',
+        madTableEffectiveDate: 'Eff. 01/01/2027',
+        madTableSourceNote: 'Verify current utility MAD card',
+        madLookupTable: [
+          {
+            voltageLabel: '138 kV',
+            madText: '15 ft 0 in',
+            unqualifiedText: '15 ft 0 in',
+            phaseToGroundText: '3 ft 6 in',
+            phaseToPhaseText: '4 ft 11 in',
+            notes: 'Verify card',
+          },
+        ],
       });
       checklistStore.addSupervisor({ name: 'Sam Supervisor', phone: '555-0199', initials: 'SS' });
 
@@ -800,9 +835,22 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
 
       const res = checklistStore.importPrivateTemplateJson(exported);
       expect(res.ok).toBe(true);
-      expect(checklistStore.getState().profile.template.companyName).toBe('Acme Field Survey LLC');
-      expect(checklistStore.getState().profile.template.briefFormCode).toBe('FORM-TEST-100 REV 1');
-      expect(checklistStore.getState().profile.template.briefDispatchPhone).toBe('555-0100');
+      const importedTpl = checklistStore.getState().profile.template;
+      expect(importedTpl.companyName).toBe('Acme Field Survey LLC');
+      expect(importedTpl.briefFormCode).toBe('FORM-TEST-100 REV 1');
+      expect(importedTpl.briefDispatchPhone).toBe('555-0100');
+      expect(importedTpl.madTableTitle).toBe('SUBSTATION MAD DISTANCES');
+      expect(importedTpl.madTableEffectiveDate).toBe('Eff. 01/01/2027');
+      expect(importedTpl.madTableSourceNote).toBe('Verify current utility MAD card');
+      expect(importedTpl.madLookupTable).toHaveLength(1);
+      expect(importedTpl.madLookupTable[0]).toMatchObject({
+        voltageLabel: '138 kV',
+        madText: '15 ft 0 in',
+        unqualifiedText: '15 ft 0 in',
+        phaseToGroundText: '3 ft 6 in',
+        phaseToPhaseText: '4 ft 11 in',
+        notes: 'Verify card',
+      });
       expect(checklistStore.getState().profile.supervisors).toHaveLength(1);
     });
 
@@ -955,8 +1003,11 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(rawText).not.toContain('2026-12-29');
       // Omit "Sub-Hazards: None flagged" when 0 sub-hazards selected (Error Traps defaults to [])
       expect(rawText).not.toContain('None flagged');
-      // Still prints MAD Requirements even when ZOP masterNa is true
-      expect(rawText).toContain('10 ft 0 in (Unqualified / Survey Default)');
+      // Still prints MAD distances on Page 1 even when ZOP masterNa is true
+      expect(rawText).toContain('See ALL MAD table below');
+      expect(rawText).toContain('All MAD Reviewed w/ Crew:');
+      expect(rawText).toContain('72.6kV - 138kV');
+      expect(rawText).toContain('15 ft 0 in');
       // Preserves middot in STAR Points
       expect(rawText).toContain("AVOID SLIPS, TRIPS & FALLS \u00b7 OBSERVE MAD");
       // No duplicate body "(N/A) Tj" when header N/A boxes are checked:
@@ -976,6 +1027,112 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       const countCheckCap = (pdfBytes: Uint8Array) =>
         (bytesToLatin1(pdfBytes).match(/\b1 J\b/g) || []).length;
       expect(countCheckCap(res.bytes)).toBeGreaterThan(countCheckCap(uncheckedRes.bytes) + 5);
+    });
+
+    it('v1.0.3: Standard Topo job stays strictly 2 pages with includeAllMadDistances=false; Active Substation 6-row OSHA (3-panel), 10-row multi-column (2-panel), and empty MAD table ALL stay strictly 2 pages on Page 1', async () => {
+      // 1. Standard Topo job (standard site)
+      const stdBrief = applyJobPreset(createDefaultJobBrief(), 'topo');
+      expect(stdBrief.includeAllMadDistances).toBe(false);
+      const stdRes = await generateJobBriefPdf(stdBrief, DEFAULT_TEMPLATE_CONFIG);
+      expect(stdRes.pageCount).toBe(2);
+      const stdText = unescapePdfText(bytesToLatin1(stdRes.bytes));
+      expect(stdText).toContain('Page 1 of 2');
+      expect(stdText).toContain('Page 2 of 2');
+      expect(stdText).not.toContain('Page 3 of');
+      expect(stdText).not.toContain('All MAD Reviewed w/ Crew:');
+
+      // Helper assertions: OSHA baseline & compact summary & CSV/tab parser
+      expect(OSHA_TABLE_A_UNQUALIFIED_BASELINE).toHaveLength(6);
+      const summary = formatCompactMadSummary(OSHA_TABLE_A_UNQUALIFIED_BASELINE);
+      expect(summary).toContain('Up to 50 kV: 10 ft 0 in');
+      expect(summary).toContain('Over 750 to 1,000 kV: 45 ft 0 in');
+      const parsedCsv = parseMadRowsFromDelimitedText(
+        'Voltage, MAD\n138 kV, 15 ft 0 in, 3 ft 6 in, 4 ft 11 in\n345 kV, 20 ft 0 in, 8 ft 6 in, 12 ft 0 in'
+      );
+      expect(parsedCsv).toHaveLength(2);
+      expect(parsedCsv[0]).toMatchObject({
+        voltageLabel: '138 kV',
+        madText: '15 ft 0 in',
+        phaseToGroundText: '3 ft 6 in',
+        phaseToPhaseText: '4 ft 11 in',
+      });
+
+      // 2. Active Substation + 6-row OSHA baseline (Voltage | MAD -> 3-panel mode)
+      const oshaBrief = applySiteContextModifier(
+        applyJobPreset(createDefaultJobBrief(), 'topo'),
+        'activeSubstation'
+      );
+      expect(oshaBrief.includeAllMadDistances).toBe(true);
+      expect(oshaBrief.allMadReviewed).toBe('PENDING');
+      const oshaTemplate: TemplateConfig = {
+        ...DEFAULT_TEMPLATE_CONFIG,
+        madTableTitle: 'OSHA 1926.1408 Table A (Unqualified)',
+        madTableEffectiveDate: 'Eff. 01/01/2027',
+        madTableSourceNote: 'Verify current utility MAD card',
+        madLookupTable: OSHA_TABLE_A_UNQUALIFIED_BASELINE.map((r) => ({ ...r })),
+      };
+      const oshaRes = await generateJobBriefPdf(oshaBrief, oshaTemplate);
+      expect(oshaRes.pageCount).toBe(2);
+      const oshaRaw = unescapePdfText(bytesToLatin1(oshaRes.bytes));
+      expect(oshaRaw).toContain('Page 1 of 2');
+      expect(oshaRaw).toContain('Page 2 of 2');
+      expect(oshaRaw).not.toContain('Page 3 of');
+      for (const row of OSHA_TABLE_A_UNQUALIFIED_BASELINE) {
+        expect(oshaRaw).toContain(row.voltageLabel);
+        expect(oshaRaw).toContain(row.madText);
+      }
+
+      // 3. Active Substation + 10-row multi-column stress test (Voltage | Unqual | P-G | P-P -> 2-panel mode)
+      const stressRows = [
+        { voltageLabel: '0.3 - 0.75 kV', madText: '10 ft 0 in', unqualifiedText: '10 ft 0 in', phaseToGroundText: 'Avoid Contact', phaseToPhaseText: 'Avoid Contact' },
+        { voltageLabel: '4 kV', madText: '10 ft 0 in', unqualifiedText: '10 ft 0 in', phaseToGroundText: '2 ft 2 in', phaseToPhaseText: '2 ft 3 in' },
+        { voltageLabel: '12 kV', madText: '10 ft 0 in', unqualifiedText: '10 ft 0 in', phaseToGroundText: '2 ft 3 in', phaseToPhaseText: '2 ft 4 in' },
+        { voltageLabel: '34.5 kV', madText: '10 ft 0 in', unqualifiedText: '10 ft 0 in', phaseToGroundText: '2 ft 7 in', phaseToPhaseText: '2 ft 10 in' },
+        { voltageLabel: '69 kV', madText: '15 ft 0 in', unqualifiedText: '15 ft 0 in', phaseToGroundText: '3 ft 4 in', phaseToPhaseText: '3 ft 11 in' },
+        { voltageLabel: '138 kV', madText: '15 ft 0 in', unqualifiedText: '15 ft 0 in', phaseToGroundText: '3 ft 7 in', phaseToPhaseText: '5 ft 0 in' },
+        { voltageLabel: '161 kV', madText: '15 ft 0 in', unqualifiedText: '15 ft 0 in', phaseToGroundText: '4 ft 0 in', phaseToPhaseText: '5 ft 8 in' },
+        { voltageLabel: '230 kV', madText: '20 ft 0 in', unqualifiedText: '20 ft 0 in', phaseToGroundText: '5 ft 3 in', phaseToPhaseText: '7 ft 6 in' },
+        { voltageLabel: '345 kV', madText: '20 ft 0 in', unqualifiedText: '20 ft 0 in', phaseToGroundText: '8 ft 6 in', phaseToPhaseText: '12 ft 0 in' },
+        { voltageLabel: '765 kV', madText: '45 ft 0 in', unqualifiedText: '45 ft 0 in', phaseToGroundText: '15 ft 0 in', phaseToPhaseText: '21 ft 0 in' },
+      ];
+      const stressBrief = {
+        ...oshaBrief,
+        allMadReviewed: 'YES' as const,
+      };
+      const stressTemplate: TemplateConfig = {
+        ...DEFAULT_TEMPLATE_CONFIG,
+        madTableTitle: 'SUBSTATION MAD DISTANCES',
+        madTableEffectiveDate: 'Eff. 01/01/2027',
+        madTableSourceNote: 'Verify current utility MAD card',
+        madLookupTable: stressRows,
+      };
+      const stressRes = await generateJobBriefPdf(stressBrief, stressTemplate);
+      expect(stressRes.pageCount).toBe(2);
+      const stressRaw = unescapePdfText(bytesToLatin1(stressRes.bytes));
+      expect(stressRaw).toContain('Page 1 of 2');
+      expect(stressRaw).toContain('Page 2 of 2');
+      expect(stressRaw).not.toContain('Page 3 of');
+      expect(stressRaw).toContain('Qual P-G');
+      expect(stressRaw).toContain('Qual P-P');
+      for (const row of stressRows) {
+        expect(stressRaw).toContain(row.voltageLabel);
+        expect(stressRaw).toContain(row.unqualifiedText);
+        expect(stressRaw).toContain(row.phaseToGroundText);
+        expect(stressRaw).toContain(row.phaseToPhaseText);
+      }
+
+      // 4. Empty madLookupTable + Active Substation -> strictly 2 pages, clean warning notice, zero crash
+      const emptyTemplate: TemplateConfig = {
+        ...DEFAULT_TEMPLATE_CONFIG,
+        madLookupTable: [],
+      };
+      const emptyRes = await generateJobBriefPdf(oshaBrief, emptyTemplate);
+      expect(emptyRes.pageCount).toBe(2);
+      const emptyRaw = unescapePdfText(bytesToLatin1(emptyRes.bytes));
+      expect(emptyRaw).toContain('MAD Table not configured');
+      expect(emptyRaw).toContain('Page 1 of 2');
+      expect(emptyRaw).toContain('Page 2 of 2');
+      expect(emptyRaw).not.toContain('Page 3 of');
     });
 
     it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page, US dates, verbatim rev3 items, and clean 600+ char notes clamp', async () => {

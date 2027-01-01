@@ -31,8 +31,12 @@ export interface SupervisorEntry {
 }
 
 export interface MadTableRow {
-  voltageLabel: string;
-  madText: string;
+  voltageLabel: string; // e.g. 'Up to 50 kV' or '138 kV'
+  madText: string; // Primary / Unqualified or single MAD distance text (kept for v1.0 compatibility)
+  unqualifiedText?: string; // Optional explicit Unqualified Clearance column (falls back to madText if blank)
+  phaseToGroundText?: string; // Optional Qualified Phase-to-Ground column
+  phaseToPhaseText?: string; // Optional Qualified Phase-to-Phase column
+  notes?: string; // Optional short note (e.g. 'Avoid contact')
 }
 
 export interface TemplateConfig {
@@ -46,6 +50,9 @@ export interface TemplateConfig {
   briefDispatchPhone: string; // default '' (e.g. OCC phone via private template; tap-to-call when set)
   briefLegalFooter: string; // default '' (hidden on PDF when blank)
   madLookupTable: MadTableRow[];
+  madTableTitle?: string; // default '' -> renders 'ALL MAD DISTANCES' on PDF strip when blank
+  madTableEffectiveDate?: string; // default '' (e.g. 'Eff. 01/01/2027')
+  madTableSourceNote?: string; // default '' (e.g. 'Verify current utility MAD card')
 }
 
 export interface DroneFleetEntry {
@@ -270,6 +277,9 @@ export interface JobBriefingData {
   activePreset: JobPresetKey;
   siteContext: SiteContextOption; // default 'standard'; 'activeSubstation' layers MAD/FR notes cleanly onto any job!
   siteContextOther: string;
+  includeAllMadDistances?: boolean; // default false; auto-enabled on activeSubstation
+  allMadReviewed?: YesNa; // default 'PENDING', NEVER auto-set to 'YES'
+  substationAutoSetIncludeAllMad?: boolean; // tracks auto-toggle so reverting to standard cleans up without overriding manual toggles
   supervisorId: string;
   supervisorName: string;
   supervisorPhone: string;
