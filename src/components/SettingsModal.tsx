@@ -13,7 +13,8 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DEFAULT_MAD_TABLE,
+  OSHA_COMBINED_MAD_BASELINE,
+  OSHA_COMBINED_MAD_METADATA,
   OSHA_TABLE_A_UNQUALIFIED_BASELINE,
   parseMadRowsFromDelimitedText,
 } from '../data/jobBriefDefaults';
@@ -121,7 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     phaseToPhaseText: '',
     notes: '',
   });
-  const [confirmOshaLoad, setConfirmOshaLoad] = useState(false);
+  const [confirmOshaLoad, setConfirmOshaLoad] = useState<'none' | 'combined10' | 'tableA6'>('none');
   const [showMadPasteBox, setShowMadPasteBox] = useState(false);
   const [madPasteText, setMadPasteText] = useState('');
   const [madStatus, setMadStatus] = useState<string | null>(null);
@@ -304,30 +305,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   };
 
   const handleRemoveMadRow = (index: number) => {
+    const nextRows = template.madLookupTable.filter((_, i) => i !== index);
     updateTemplate({
-      madLookupTable: template.madLookupTable.filter((_, i) => i !== index),
+      madLookupTable: nextRows,
+      madTableUserCleared: nextRows.length === 0,
     });
   };
 
   const handleResetMadTable = () => {
     updateTemplate({
-      madLookupTable: DEFAULT_MAD_TABLE.map((row) => ({ ...row })),
+      madLookupTable: OSHA_COMBINED_MAD_BASELINE.map((row) => ({ ...row })),
+      madTableTitle: OSHA_COMBINED_MAD_METADATA.madTableTitle,
+      madTableEffectiveDate: OSHA_COMBINED_MAD_METADATA.madTableEffectiveDate,
+      madTableSourceNote: OSHA_COMBINED_MAD_METADATA.madTableSourceNote,
+      madTableUserCleared: false,
     });
-    setConfirmOshaLoad(false);
-    setMadStatus('MAD table reset to default rows.');
+    setConfirmOshaLoad('none');
+    setMadStatus('MAD table reset to verified 10-row OSHA baseline (Unqual + R-6/R-7).');
+  };
+
+  const handleLoadOshaCombined10 = () => {
+    updateTemplate({
+      madLookupTable: OSHA_COMBINED_MAD_BASELINE.map((row) => ({ ...row })),
+      madTableTitle: OSHA_COMBINED_MAD_METADATA.madTableTitle,
+      madTableEffectiveDate: OSHA_COMBINED_MAD_METADATA.madTableEffectiveDate,
+      madTableSourceNote: OSHA_COMBINED_MAD_METADATA.madTableSourceNote,
+      madTableUserCleared: false,
+    });
+    setConfirmOshaLoad('none');
+    setMadStatus(
+      'Loaded verified 10-row OSHA baseline (1926.1408 Table A + 1910.269 R-6/R-7). Verify against your utility MAD card.',
+    );
   };
 
   const handleLoadOshaBaseline = () => {
     updateTemplate({
       madLookupTable: OSHA_TABLE_A_UNQUALIFIED_BASELINE.map((row) => ({ ...row })),
-      madTableTitle: template.madTableTitle?.trim() || 'OSHA 1926.1408 Table A (Unqualified)',
-      madTableSourceNote:
-        template.madTableSourceNote?.trim() || '29 CFR 1926.1408 Table A — Verify utility MAD card',
+      madTableTitle: 'OSHA 1926.1408 Table A (Unqualified)',
+      madTableEffectiveDate: 'Eff. 01/01/2027',
+      madTableSourceNote: '29 CFR 1926.1408 Table A — Verify utility MAD card',
+      madTableUserCleared: false,
     });
-    setConfirmOshaLoad(false);
+    setConfirmOshaLoad('none');
     setMadStatus(
-      'Loaded 6-row OSHA 29 CFR 1926.1408 Table A baseline. Verify against your official utility MAD card.',
+      'Loaded 6-row OSHA 29 CFR 1926.1408 Table A baseline (Unqualified). Verify against your official utility MAD card.',
     );
+  };
+
+  const handleTriggerOsha10 = () => {
+    if (template.madLookupTable.length === 0) {
+      handleLoadOshaCombined10();
+      return;
+    }
+    setConfirmOshaLoad((prev) => (prev === 'combined10' ? 'none' : 'combined10'));
+  };
+
+  const handleTriggerOsha6 = () => {
+    if (template.madLookupTable.length === 0) {
+      handleLoadOshaBaseline();
+      return;
+    }
+    setConfirmOshaLoad((prev) => (prev === 'tableA6' ? 'none' : 'tableA6'));
+  };
+
+  const handleClearMadTable = () => {
+    updateTemplate({
+      madLookupTable: [],
+      madTableUserCleared: true,
+    });
+    setConfirmOshaLoad('none');
+    setMadStatus('MAD table cleared. Load an OSHA baseline or paste/add your utility MAD rows.');
   };
 
   const handleImportPastedMadRows = (mode: 'replace' | 'append') => {
@@ -1074,11 +1121,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => setConfirmOshaLoad((v) => !v)}
+                  onClick={handleTriggerOsha10}
+                  className="min-h-[44px] px-3 rounded-lg bg-[#0f1f38] hover:bg-slate-800 text-xs font-extrabold text-white inline-flex items-center gap-1.5"
+                >
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                  <span>Load OSHA 10-Row Baseline (Unqual + R-6/R-7)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTriggerOsha6}
                   className="min-h-[44px] px-3 rounded-lg bg-amber-100 border border-amber-500 hover:bg-amber-200 text-xs font-extrabold text-amber-950 inline-flex items-center gap-1.5"
                 >
                   <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                  <span>Load OSHA 1926.1408 Table A Baseline</span>
+                  <span>Load OSHA 1926.1408 Table A Baseline (6-Row Unqual)</span>
                 </button>
                 <button
                   type="button"
@@ -1096,14 +1151,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                   <span>Reset Defaults</span>
                 </button>
+                {template.madLookupTable.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClearMadTable}
+                    className="min-h-[44px] px-3 rounded-lg bg-white border border-red-300 hover:bg-red-50 text-xs font-bold text-red-700 inline-flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>Clear All</span>
+                  </button>
+                )}
               </div>
             </div>
 
-            {confirmOshaLoad && (
+            <p className="text-[11px] font-semibold text-slate-600 leading-snug">
+              Federal OSHA baseline (&le; 3,000 ft, rounded UP). Survey crews are Unqualified
+              unless trained under 1910.269/1926.960. Always verify against your host
+              utility&apos;s official MAD card.
+            </p>
+
+            {confirmOshaLoad === 'combined10' && (
+              <div className="rounded-lg border-2 border-[#0f1f38] bg-slate-100 p-3 space-y-2">
+                <p className="text-xs font-bold text-[#0f1f38] leading-snug">
+                  Load verified federal 10-row OSHA Combined MAD Baseline (29 CFR 1926.1408 Table A
+                  Unqualified + 29 CFR 1910.269 R-6 &amp; R-7 Qualified P-G/P-P, &le; 3,000 ft,
+                  rounded UP)? Loading replaces current rows and metadata.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleLoadOshaCombined10}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-[#0f1f38] hover:bg-slate-800 text-white text-xs font-extrabold"
+                  >
+                    Confirm Load 10-Row OSHA Baseline
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmOshaLoad('none')}
+                    className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {confirmOshaLoad === 'tableA6' && (
               <div className="rounded-lg border-2 border-amber-500 bg-amber-50 p-3 space-y-2">
                 <p className="text-xs font-bold text-amber-950 leading-snug">
-                  Public conservative unqualified equipment baseline (29 CFR 1926.1408 Table A) —
-                  verify &amp; replace with your utility&apos;s official Jan 1 MAD table if
+                  Public conservative unqualified equipment baseline (29 CFR 1926.1408 Table A, 6
+                  rows) — verify &amp; replace with your utility&apos;s official Jan 1 MAD table if
                   different! Loading replaces current rows.
                 </p>
                 <div className="flex flex-wrap gap-2">
@@ -1116,7 +1213,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConfirmOshaLoad(false)}
+                    onClick={() => setConfirmOshaLoad('none')}
                     className="min-h-[44px] px-3 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
                   >
                     Cancel

@@ -26,6 +26,102 @@ export const DEFAULT_ERROR_TRAPS_NOTE =
   'PACE YOURSELF, TAKE BREAKS — MONITOR FOR CHANGING CONDITIONS & REASSESS AS NECESSARY';
 
 /**
+ * Verified federal 10-row OSHA Combined MAD Baseline:
+ * - Unqualified clearance: 29 CFR 1926.1408 Table A
+ * - Qualified P-G & P-P: 29 CFR 1910.269 Tables R-6 & R-7 / 1926.960 Tables V-5 & V-6
+ *   (valid at elevations <= 900 m / 3,000 ft, rounded UP to the nearest inch).
+ */
+export const OSHA_COMBINED_MAD_METADATA = {
+  madTableTitle: 'OSHA MAD BASELINE (Eff. 01/01/2027 — Verify Utility Card)',
+  madTableEffectiveDate: 'Eff. 01/01/2027',
+  madTableSourceNote:
+    '1926.1408 Table A (Unqual) / 1910.269 R-6 & R-7 (Qual, <=3000 ft) — Rounded UP',
+} as const;
+
+export const OSHA_COMBINED_MAD_BASELINE: MadTableRow[] = [
+  {
+    voltageLabel: '50V-300V (120/240V)',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: 'Avoid Contact',
+    phaseToPhaseText: 'Avoid Contact',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '301V-750V (480V)',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: '1 ft 1 in',
+    phaseToPhaseText: '1 ft 1 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '751V-5.0 kV (4 kV)',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: '2 ft 1 in',
+    phaseToPhaseText: '2 ft 1 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '5.1-15.0 kV (12/13.8 kV)',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: '2 ft 2 in',
+    phaseToPhaseText: '2 ft 3 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '15.1-36.0 kV (34.5 kV)',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: '2 ft 7 in',
+    phaseToPhaseText: '3 ft 0 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '36.1-46.0 kV',
+    madText: '10 ft 0 in',
+    unqualifiedText: '10 ft 0 in',
+    phaseToGroundText: '2 ft 10 in',
+    phaseToPhaseText: '3 ft 3 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '46.1-72.5 kV (69 kV)',
+    madText: '15 ft 0 in',
+    unqualifiedText: '15 ft 0 in',
+    phaseToGroundText: '3 ft 4 in',
+    phaseToPhaseText: '4 ft 0 in',
+    notes: '1926.1408 / R-6',
+  },
+  {
+    voltageLabel: '121.1-145 kV (138 kV)',
+    madText: '15 ft 0 in',
+    unqualifiedText: '15 ft 0 in',
+    phaseToGroundText: '4 ft 4 in',
+    phaseToPhaseText: '5 ft 5 in',
+    notes: '1926.1408 / R-7',
+  },
+  {
+    voltageLabel: '242.1-362 kV (345 kV)',
+    madText: '20 ft 0 in',
+    unqualifiedText: '20 ft 0 in',
+    phaseToGroundText: '11 ft 3 in',
+    phaseToPhaseText: '18 ft 2 in',
+    notes: '1926.1408 / R-7',
+  },
+  {
+    voltageLabel: '550.1-800 kV (765 kV)',
+    madText: '45 ft 0 in',
+    unqualifiedText: '45 ft 0 in',
+    phaseToGroundText: '22 ft 7 in',
+    phaseToPhaseText: '37 ft 5 in',
+    notes: '1926.1408 / R-7',
+  },
+];
+
+/**
  * Public verified federal 29 CFR 1926.1408 Table A baseline (conservative
  * equipment / unqualified clearance). Offered ONLY as an opt-in preset button
  * in Setup — never forced as a proprietary utility table.

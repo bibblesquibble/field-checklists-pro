@@ -53,6 +53,7 @@ export interface TemplateConfig {
   madTableTitle?: string; // default '' -> renders 'ALL MAD DISTANCES' on PDF strip when blank
   madTableEffectiveDate?: string; // default '' (e.g. 'Eff. 01/01/2027')
   madTableSourceNote?: string; // default '' (e.g. 'Verify current utility MAD card')
+  madTableUserCleared?: boolean; // true only when user explicitly cleared/emptied MAD table
 }
 
 export interface DroneFleetEntry {

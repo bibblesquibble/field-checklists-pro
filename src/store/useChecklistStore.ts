@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import {
-  DEFAULT_MAD_TABLE,
+  OSHA_COMBINED_MAD_BASELINE,
+  OSHA_COMBINED_MAD_METADATA,
   createDefaultJobBrief,
   sanitizeBriefForDuplicate,
 } from '../data/jobBriefDefaults';
@@ -70,10 +71,11 @@ export const DEFAULT_TEMPLATE_CONFIG: TemplateConfig = {
   briefEmergencyPhone: '9-1-1',
   briefDispatchPhone: '',
   briefLegalFooter: '',
-  madLookupTable: DEFAULT_MAD_TABLE.map((row) => ({ ...row })),
-  madTableTitle: '',
-  madTableEffectiveDate: '',
-  madTableSourceNote: '',
+  madLookupTable: OSHA_COMBINED_MAD_BASELINE.map((row) => ({ ...row })),
+  madTableTitle: OSHA_COMBINED_MAD_METADATA.madTableTitle,
+  madTableEffectiveDate: OSHA_COMBINED_MAD_METADATA.madTableEffectiveDate,
+  madTableSourceNote: OSHA_COMBINED_MAD_METADATA.madTableSourceNote,
+  madTableUserCleared: false,
 };
 
 export const DEFAULT_PROFILE_SETTINGS: ProfileSettings = {
@@ -216,7 +218,67 @@ function mergeTemplate(
       typeof incoming.madTableSourceNote === 'string'
         ? incoming.madTableSourceNote
         : base.madTableSourceNote ?? '',
+    madTableUserCleared:
+      typeof incoming.madTableUserCleared === 'boolean'
+        ? incoming.madTableUserCleared
+        : Array.isArray(incoming.madLookupTable)
+          ? incoming.madLookupTable.length === 0
+          : base.madTableUserCleared ?? false,
   };
+}
+
+export function migrateHydratedProfile(
+  savedProfile: Partial<ProfileSettings> | null | undefined,
+): ProfileSettings {
+  const base = cloneDefaultProfile();
+  if (!savedProfile || typeof savedProfile !== 'object') return base;
+
+  const incomingTpl = savedProfile.template;
+  if (!incomingTpl || typeof incomingTpl !== 'object') {
+    return mergeProfile(base, savedProfile);
+  }
+
+  // Fill-only-if-empty migration on legacy installs (never overwrites custom rows or explicit user clear!)
+  const isLegacyEmptyTable =
+    Array.isArray(incomingTpl.madLookupTable) &&
+    incomingTpl.madLookupTable.length === 0 &&
+    incomingTpl.madTableUserCleared !== true;
+
+  if (isLegacyEmptyTable) {
+    return mergeProfile(base, {
+      ...savedProfile,
+      template: {
+        ...incomingTpl,
+        madLookupTable: OSHA_COMBINED_MAD_BASELINE.map((r) => ({ ...r })),
+        madTableTitle: incomingTpl.madTableTitle?.trim()
+          ? incomingTpl.madTableTitle
+          : OSHA_COMBINED_MAD_METADATA.madTableTitle,
+        madTableEffectiveDate: incomingTpl.madTableEffectiveDate?.trim()
+          ? incomingTpl.madTableEffectiveDate
+          : OSHA_COMBINED_MAD_METADATA.madTableEffectiveDate,
+        madTableSourceNote: incomingTpl.madTableSourceNote?.trim()
+          ? incomingTpl.madTableSourceNote
+          : OSHA_COMBINED_MAD_METADATA.madTableSourceNote,
+        madTableUserCleared: false,
+      },
+    });
+  }
+
+  // Preserve custom non-empty tables without stamping baseline metadata over blank legacy fields
+  if (Array.isArray(incomingTpl.madLookupTable) && incomingTpl.madLookupTable.length > 0) {
+    return mergeProfile(base, {
+      ...savedProfile,
+      template: {
+        ...incomingTpl,
+        madTableTitle: incomingTpl.madTableTitle ?? '',
+        madTableEffectiveDate: incomingTpl.madTableEffectiveDate ?? '',
+        madTableSourceNote: incomingTpl.madTableSourceNote ?? '',
+        madTableUserCleared: false,
+      },
+    });
+  }
+
+  return mergeProfile(base, savedProfile);
 }
 
 function mergeProfile(
@@ -405,11 +467,11 @@ function buildInitialState(skipStorage = false): ChecklistStoreSnapshot {
   let profile = cloneDefaultProfile();
 
   if (savedProfile) {
-    profile = mergeProfile(profile, savedProfile);
+    profile = migrateHydratedProfile(savedProfile);
   } else if (!skipStorage) {
     const seed = loadOptionalPrivateSeed();
     if (seed) {
-      profile = mergeProfile(profile, seed);
+      profile = migrateHydratedProfile(seed);
     }
   }
 
@@ -489,14 +551,14 @@ async function hydrateFromPreferences(): Promise<void> {
       let nextProfile = prev.profile;
       if (profRes.value) {
         try {
-          nextProfile = mergeProfile(cloneDefaultProfile(), JSON.parse(profRes.value));
+          nextProfile = migrateHydratedProfile(JSON.parse(profRes.value));
         } catch {
           // keep prev
         }
       } else {
         const seed = loadOptionalPrivateSeed();
         if (seed) {
-          nextProfile = mergeProfile(cloneDefaultProfile(), seed);
+          nextProfile = migrateHydratedProfile(seed);
         }
       }
 

@@ -23,6 +23,8 @@ import {
   ENVIRONMENTAL_ITEMS,
   JOB_PRESETS,
   DEFAULT_MAD_TABLE,
+  OSHA_COMBINED_MAD_BASELINE,
+  OSHA_COMBINED_MAD_METADATA,
   OSHA_TABLE_A_UNQUALIFIED_BASELINE,
   SUBSTATION_ENERGY_NOTE,
   SUBSTATION_STAR_NOTE,
@@ -65,6 +67,7 @@ import {
 import {
   DEFAULT_TEMPLATE_CONFIG,
   checklistStore,
+  migrateHydratedProfile,
   resetChecklistStoreForTests,
 } from '../store/useChecklistStore';
 
@@ -1006,7 +1009,7 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       // Still prints MAD distances on Page 1 even when ZOP masterNa is true
       expect(rawText).toContain('See ALL MAD table below');
       expect(rawText).toContain('All MAD Reviewed w/ Crew:');
-      expect(rawText).toContain('72.6kV - 138kV');
+      expect(rawText).toContain('121.1-145 kV (138 kV)');
       expect(rawText).toContain('15 ft 0 in');
       // Preserves middot in STAR Points
       expect(rawText).toContain("AVOID SLIPS, TRIPS & FALLS \u00b7 OBSERVE MAD");
@@ -1133,6 +1136,128 @@ describe('Field Checklists Pro — Core Domain & Parity Verification', () => {
       expect(emptyRaw).toContain('Page 1 of 2');
       expect(emptyRaw).toContain('Page 2 of 2');
       expect(emptyRaw).not.toContain('Page 3 of');
+    });
+
+    it('v1.0.4: fresh DEFAULT_TEMPLATE_CONFIG seeds verified 10-row OSHA Combined MAD Baseline (Unqual + R-6/R-7), preserves non-destructive hydration migration, and prints strictly 2 pages cleanly', async () => {
+      // 1. Fresh DEFAULT_TEMPLATE_CONFIG asserts exact 10 rows + metadata
+      expect(OSHA_COMBINED_MAD_BASELINE).toHaveLength(10);
+      expect(DEFAULT_TEMPLATE_CONFIG.madLookupTable).toHaveLength(10);
+      expect(DEFAULT_TEMPLATE_CONFIG.madTableTitle).toBe(OSHA_COMBINED_MAD_METADATA.madTableTitle);
+      expect(DEFAULT_TEMPLATE_CONFIG.madTableEffectiveDate).toBe('Eff. 01/01/2027');
+      expect(DEFAULT_TEMPLATE_CONFIG.madTableSourceNote).toContain('1910.269 R-6 & R-7');
+
+      // Explicitly assert critical verified OSHA values (Row 7 69kV, Row 9 345kV, Row 10 765kV)
+      const row7 = DEFAULT_TEMPLATE_CONFIG.madLookupTable[6];
+      expect(row7).toMatchObject({
+        voltageLabel: '46.1-72.5 kV (69 kV)',
+        madText: '15 ft 0 in',
+        unqualifiedText: '15 ft 0 in',
+        phaseToGroundText: '3 ft 4 in',
+        phaseToPhaseText: '4 ft 0 in',
+      });
+
+      const row9 = DEFAULT_TEMPLATE_CONFIG.madLookupTable[8];
+      expect(row9).toMatchObject({
+        voltageLabel: '242.1-362 kV (345 kV)',
+        madText: '20 ft 0 in',
+        unqualifiedText: '20 ft 0 in',
+        phaseToGroundText: '11 ft 3 in',
+        phaseToPhaseText: '18 ft 2 in',
+      });
+      expect(row9.phaseToGroundText).not.toBe('11 ft 0 in');
+      expect(row9.phaseToPhaseText).not.toBe('15 ft 9 in');
+
+      const row10 = DEFAULT_TEMPLATE_CONFIG.madLookupTable[9];
+      expect(row10).toMatchObject({
+        voltageLabel: '550.1-800 kV (765 kV)',
+        madText: '45 ft 0 in',
+        unqualifiedText: '45 ft 0 in',
+        phaseToGroundText: '22 ft 7 in',
+        phaseToPhaseText: '37 ft 5 in',
+      });
+
+      // Every row keeps BOTH madText and unqualifiedText populated for v1.0 compatibility
+      for (const row of DEFAULT_TEMPLATE_CONFIG.madLookupTable) {
+        expect(row.madText).toBeTruthy();
+        expect(row.unqualifiedText).toBe(row.madText);
+      }
+
+      // 2. Hydration migration tests:
+      // 2a. Legacy empty madLookupTable (madTableUserCleared unset) -> seeds 10-row baseline
+      const hydratedLegacyEmpty = migrateHydratedProfile({
+        template: {
+          ...DEFAULT_TEMPLATE_CONFIG,
+          madLookupTable: [],
+          madTableTitle: '',
+          madTableEffectiveDate: '',
+          madTableSourceNote: '',
+          madTableUserCleared: undefined,
+        },
+      });
+      expect(hydratedLegacyEmpty.template.madLookupTable).toHaveLength(10);
+      expect(hydratedLegacyEmpty.template.madLookupTable[8].phaseToPhaseText).toBe('18 ft 2 in');
+      expect(hydratedLegacyEmpty.template.madTableTitle).toBe(
+        OSHA_COMBINED_MAD_METADATA.madTableTitle
+      );
+
+      // 2b. Legacy custom non-empty rows -> NEVER overwritten!
+      const customRows = [
+        { voltageLabel: 'Custom 69 kV', madText: '12 ft 0 in', phaseToGroundText: '3 ft 5 in' },
+      ];
+      const hydratedCustom = migrateHydratedProfile({
+        template: {
+          ...DEFAULT_TEMPLATE_CONFIG,
+          madLookupTable: customRows,
+          madTableTitle: 'My Utility Card',
+          madTableEffectiveDate: 'Eff. 01/01/2027',
+          madTableSourceNote: 'Internal card',
+        },
+      });
+      expect(hydratedCustom.template.madLookupTable).toHaveLength(1);
+      expect(hydratedCustom.template.madLookupTable[0].voltageLabel).toBe('Custom 69 kV');
+      expect(hydratedCustom.template.madTableTitle).toBe('My Utility Card');
+
+      // 2c. Explicitly user-cleared table (madTableUserCleared: true) -> stays empty!
+      const hydratedCleared = migrateHydratedProfile({
+        template: {
+          ...DEFAULT_TEMPLATE_CONFIG,
+          madLookupTable: [],
+          madTableUserCleared: true,
+        },
+      });
+      expect(hydratedCleared.template.madLookupTable).toHaveLength(0);
+      expect(hydratedCleared.template.madTableUserCleared).toBe(true);
+
+      // Importing a Private Team Template JSON with madLookupTable: [] sets madTableUserCleared: true
+      const emptyTplJson = JSON.stringify({
+        schemaVersion: 1,
+        template: { madLookupTable: [] },
+      });
+      const impRes = checklistStore.importPrivateTemplateJson(emptyTplJson);
+      expect(impRes.ok).toBe(true);
+      expect(checklistStore.getState().profile.template.madLookupTable).toHaveLength(0);
+      expect(checklistStore.getState().profile.template.madTableUserCleared).toBe(true);
+
+      // 3. Topo + Active Substation with seeded 10-row baseline -> strictly 2-page PDF with ALL 10 rows unclipped!
+      const freshSubBrief = applySiteContextModifier(
+        applyJobPreset(createDefaultJobBrief(), 'topo'),
+        'activeSubstation'
+      );
+      expect(freshSubBrief.allMadReviewed).toBe('PENDING');
+      const freshPdfRes = await generateJobBriefPdf(freshSubBrief, DEFAULT_TEMPLATE_CONFIG);
+      expect(freshPdfRes.pageCount).toBe(2);
+      const freshRaw = unescapePdfText(bytesToLatin1(freshPdfRes.bytes));
+      expect(freshRaw).toContain('Page 1 of 2');
+      expect(freshRaw).toContain('Page 2 of 2');
+      expect(freshRaw).not.toContain('Page 3 of');
+      expect(freshRaw).toContain('18 ft 2 in');
+      expect(freshRaw).toContain('37 ft 5 in');
+      for (const row of OSHA_COMBINED_MAD_BASELINE) {
+        expect(freshRaw).toContain(row.voltageLabel);
+        expect(freshRaw).toContain(row.unqualifiedText!);
+        expect(freshRaw).toContain(row.phaseToGroundText!);
+        expect(freshRaw).toContain(row.phaseToPhaseText!);
+      }
     });
 
     it('generateUasPreflightPdf produces %PDF- with STRICTLY 1 page, US dates, verbatim rev3 items, and clean 600+ char notes clamp', async () => {

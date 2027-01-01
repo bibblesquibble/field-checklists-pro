@@ -800,17 +800,19 @@ function drawMadDistanceGrid(
   setText(doc, COLORS.white, 6.1, 'bold');
   doc.text('N/A', naBoxX + checkSize + 2.2, hdrTextY);
 
-  // Left-aligned title + optional effective date + optional source note
+  // Left-aligned title + optional effective date (avoid duplicating if already in title) + optional source note
   const titleBase = cleanPdfText(template.madTableTitle, false) || 'ALL MAD DISTANCES';
   const effDate = cleanPdfText(template.madTableEffectiveDate, false);
   const srcNote = cleanPdfText(template.madTableSourceNote, false);
   const leftParts = [titleBase];
-  if (effDate) leftParts.push(effDate);
+  if (effDate && !titleBase.toLowerCase().includes(effDate.toLowerCase())) {
+    leftParts.push(effDate);
+  }
   let headerLeft = leftParts.join(' \u00b7 ');
   if (srcNote) headerLeft = `${headerLeft} (${srcNote})`;
 
   setText(doc, COLORS.white, 6.4, 'bold');
-  doc.text(truncateSingleLine(doc, headerLeft, w - rightAreaW - 8), x + 4, hdrTextY);
+  doc.text(truncateSingleLine(doc, headerLeft, w - rightAreaW - 16), x + 4, hdrTextY);
 
   // Empty table notice
   if (layout.rows.length === 0) {
@@ -867,24 +869,24 @@ function drawMadDistanceGrid(
       ? [
           {
             label: 'Voltage',
-            frac: 0.27,
+            frac: 0.36,
             bold: true,
             getVal: (r) => cleanPdfText(r.voltageLabel, false),
           },
           {
             label: 'Unqual / Pri',
-            frac: 0.25,
+            frac: 0.22,
             getVal: (r) =>
               cleanPdfText(r.unqualifiedText, false) || cleanPdfText(r.madText, false),
           },
           {
             label: 'Qual P-G',
-            frac: 0.24,
+            frac: 0.21,
             getVal: (r) => cleanPdfText(r.phaseToGroundText, false) || '--',
           },
           {
             label: 'Qual P-P',
-            frac: 0.24,
+            frac: 0.21,
             getVal: (r) => cleanPdfText(r.phaseToPhaseText, false) || '--',
           },
         ]
